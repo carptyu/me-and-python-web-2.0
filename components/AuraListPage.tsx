@@ -160,7 +160,7 @@ const AuraListPage: React.FC = () => {
     };
 
     return (
-        <div className="bg-concrete-50 pb-20 min-h-screen">
+        <div className="bg-concrete-50 pb-20 min-h-dvh">
             <header className="bg-white border-b border-concrete-200 pt-28 md:pt-36 pb-10 md:pb-12">
                 <div className="max-w-5xl mx-auto px-6">
                     <Link to="/import-service#vendors" className="inline-flex items-center gap-1 text-sm text-zinc-600 hover:text-urban-green mb-6">

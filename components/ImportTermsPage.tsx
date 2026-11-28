@@ -22,7 +22,7 @@ const ItemList = ({ items }: { items: TermsItem[] }) => (
 // /import-terms#doa 這類錨點跳轉由 ScrollManager 處理
 const ImportTermsPage: React.FC = () => {
     return (
-        <div className="pt-24 pb-20 bg-concrete-50 min-h-screen">
+        <div className="pt-24 pb-20 bg-concrete-50 min-h-dvh">
             <div className="max-w-4xl mx-auto px-4 md:px-6">
                 <Link
                     to="/import-service"

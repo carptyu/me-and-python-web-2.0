@@ -34,7 +34,7 @@ class ErrorBoundary extends React.Component<{ children: React.ReactNode }, { has
     render() {
         if (this.state.hasError) {
             return (
-                <div className="min-h-screen flex items-center justify-center bg-concrete-50 p-4">
+                <div className="min-h-dvh flex items-center justify-center bg-concrete-50 p-4">
                     <div className="bg-white p-8 rounded-2xl shadow-xl max-w-lg w-full border border-red-100">
                         <h1 className="text-2xl font-bold text-red-600 mb-4">Something went wrong</h1>
                         <p className="text-concrete-600 mb-4">我們無法正確顯示此頁面。這可能是因為資料格式錯誤。</p>
@@ -84,7 +84,7 @@ const AppContent: React.FC = () => {
     // --- Sub-Components ---
 
     const MaintenanceView = () => (
-        <div className="min-h-screen bg-concrete-100 flex flex-col items-center justify-center px-6 relative overflow-hidden">
+        <div className="min-h-dvh bg-concrete-100 flex flex-col items-center justify-center px-6 relative overflow-hidden">
             <div className="absolute inset-0 opacity-5 pointer-events-none"
                 style={{
                     backgroundImage: 'repeating-linear-gradient(45deg, #000 0, #000 10px, transparent 10px, transparent 20px)'
@@ -129,7 +129,7 @@ const AppContent: React.FC = () => {
 
         if (!vendor) {
             return (
-                <div className="pt-24 pb-20 bg-concrete-50 min-h-screen">
+                <div className="pt-24 pb-20 bg-concrete-50 min-h-dvh">
                     <div className="max-w-4xl mx-auto px-6 text-center">
                         <h1 className="text-2xl font-bold text-concrete-900 mb-4">找不到此廠家</h1>
                         <button
@@ -146,7 +146,7 @@ const AppContent: React.FC = () => {
         const hasAppendix = (vendor.appendixFiles && vendor.appendixFiles.length > 0) || vendor.appendixLabel;
 
         return (
-            <div className="pt-24 pb-20 bg-concrete-50 min-h-screen">
+            <div className="pt-24 pb-20 bg-concrete-50 min-h-dvh">
                 <div className="max-w-4xl mx-auto px-3 md:px-6">
                     <div className="bg-white p-4 md:p-8 rounded-2xl shadow-sm border border-concrete-200">
                         <div className="flex items-center justify-between mb-6">
@@ -190,6 +190,8 @@ const AppContent: React.FC = () => {
                                                     <img
                                                         src={file}
                                                         alt={`${vendor.name} 附錄 ${index + 1}`}
+                                                        loading="lazy"
+                                                        decoding="async"
                                                         className="w-full h-auto object-contain group-hover:scale-[1.02] transition-transform duration-300"
                                                     />
                                                     <div className="absolute inset-0 bg-black/0 group-hover:bg-black/5 transition-colors flex items-center justify-center opacity-0 group-hover:opacity-100">
@@ -212,7 +214,7 @@ const AppContent: React.FC = () => {
     };
 
     return (
-        <div className="min-h-screen bg-concrete-50 text-concrete-900 font-sans selection:bg-urban-green/20">
+        <div className="min-h-dvh bg-concrete-50 text-concrete-900 font-sans selection:bg-urban-green/20">
             <Navbar />
 
             <Routes>
