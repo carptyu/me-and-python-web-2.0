@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { TERMS_INTRO, TERMS_SECTIONS, TERMS_VERSION, TermsItem } from '../importTermsData';
 
-const ItemList = ({ items }: { items: TermsItem[] }) => (
+export const ItemList = ({ items }: { items: TermsItem[] }) => (
     <ul className="list-disc pl-5 space-y-2 text-zinc-600 leading-relaxed marker:text-urban-green">
         {items.map((item, i) => (
             <li key={i}>
