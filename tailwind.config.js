@@ -5,7 +5,7 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['"Noto Sans TC"', '"Inter"', 'sans-serif'],
+        sans: ['"ZevHeiTC-N Web"', '"PingFang TC"', '"Microsoft JhengHei"', 'sans-serif'],
       },
       colors: {
         concrete: {

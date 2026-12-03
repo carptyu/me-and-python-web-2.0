@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, useNavigate, useParams, Navigate } from '
 import Navbar from './components/Navbar';
 import GeneticTestPage from './components/GeneticTestPage';
 import ImportTermsPage from './components/ImportTermsPage';
+import PrivacyPage from './components/PrivacyPage';
 import ScrollManager from './components/ScrollManager';
 import SeoManager from './components/SeoManager';
 import HomePage from './components/HomePage';
@@ -227,6 +228,7 @@ const AppContent: React.FC = () => {
                 <Route path="/import-service" element={<ImportServicePage />} />
                 <Route path="/genetic-test" element={<GeneticTestPage />} />
                 <Route path="/import-terms" element={<ImportTermsPage />} />
+                <Route path="/privacy" element={<PrivacyPage />} />
                 <Route path="/vendor/aurareptiles/appendix" element={<AuraListPage />} />
                 <Route path="/vendor/:id/appendix" element={<VendorAppendixPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />

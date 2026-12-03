@@ -55,8 +55,9 @@ const Footer: React.FC = () => (
                     </div>
                 </div>
             </div>
-            <div className="pt-8 border-t border-concrete-200 text-sm text-concrete-400">
-                © {new Date().getFullYear()} 迷蟒 Me&Python
+            <div className="pt-8 border-t border-concrete-200 text-sm text-concrete-400 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+                <span>© {new Date().getFullYear()} 迷蟒 Me&Python</span>
+                <Link to="/privacy" className="hover:text-concrete-900 transition-colors">隱私權政策</Link>
             </div>
         </div>
     </footer>

@@ -29,6 +29,10 @@ const PAGES: Record<string, PageSeo> = {
         title: `海外進口代購交易細則 | ${BRAND}`,
         description: '迷蟒海外進口代購的訂金、付款、運輸與售後交易細則。',
     },
+    '/privacy': {
+        title: `隱私權政策 | ${BRAND}`,
+        description: '迷蟒 Me&Python 如何收集、使用與保護你的個人資料：本站不使用 Cookie 與廣告追蹤。',
+    },
 };
 
 // 尚未完成、內容只有「建構中」的頁面：不讓 Google 收錄
