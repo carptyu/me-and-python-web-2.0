@@ -56,10 +56,10 @@ const SERVICES: Service[] = [
         icon: Dna,
         eyebrow: 'Genetic test',
         title: '基因檢測',
-        body: '一片蛇蛻送美國 RGI 檢測，確認 het 帶基因、分辨外觀相似的基因。',
+        body: '一片蛇蛻送美國 RGI 或 Phenome 檢測，確認 het 帶基因、分辨外觀相似的基因。',
         status: OPENING_PROMO.active
             ? { label: `${OPENING_PROMO.name}・每項折 NT$${OPENING_PROMO.perItem}`, tone: 'bg-amber-50 text-amber-900' }
-            : { label: '代送美國 RGI', tone: 'bg-concrete-100 text-zinc-600' },
+            : { label: '代送美國 RGI・Phenome', tone: 'bg-concrete-100 text-zinc-600' },
         cta: '方案與價格',
         to: '/genetic-test',
     },

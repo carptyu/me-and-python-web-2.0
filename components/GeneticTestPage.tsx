@@ -43,7 +43,7 @@ const BENEFITS: { icon: IconType; title: string; body: string }[] = [
 const FLOW: { icon: IconType; title: string; body: string }[] = [
     { icon: Scissors, title: '準備蛇蛻', body: '依下方教學收集、晾乾、裝袋並標註。' },
     { icon: Package, title: '寄到本舍', body: '私訊索取寄件地址，把蛇蛻寄給我們。' },
-    { icon: FlaskConical, title: '統一送檢美國', body: '收齊後統一寄往美國 RGI 實驗室。' },
+    { icon: FlaskConical, title: '統一送檢美國', body: '收齊後統一寄往美國 RGI 或 Phenome 實驗室。' },
     { icon: FileCheck, title: '結果轉交', body: '報告一回來，第一時間轉交給你。' },
 ];
 
@@ -72,7 +72,7 @@ const SHED_STEPS: { icon: IconType; title: string; body: string; tip?: string }[
     {
         icon: Tag,
         title: '袋外寫清楚標籤',
-        body: '每個夾鏈袋外面寫上三件事：蛇隻編號、已知基因、想檢驗的基因。',
+        body: '每個夾鏈袋外面寫上送件表的編號（例如 261204-01），對得上就好。',
     },
     {
         icon: Send,
@@ -86,9 +86,9 @@ const CHECKLIST = [
     '蛇蛻完全乾燥，摸起來酥脆',
     '沒有沾到水、尿酸、糞便、墊材',
     '每隻蛇分開裝一個夾鏈袋',
-    '袋外寫了蛇隻編號、已知基因、想檢驗的基因',
+    '袋外寫了送件表的編號',
     '外袋寫了聯絡平台與帳號名稱',
-    '已私訊確認方案與寄件地址',
+    '已把送件表私訊給我們，並拿到寄件地址',
 ];
 
 const FAILS = [
@@ -164,7 +164,8 @@ const GeneticTestPage: React.FC = () => (
                 </p>
                 <p className="text-zinc-600 leading-relaxed max-w-2xl mt-4">
                     本舍代收台灣蛇友的蛇蛻，統一送往美國{' '}
-                    <span className="font-medium text-concrete-900">RGI（Rare Genetics Inc.）</span> 檢測，結果一回來立即轉交。
+                    <span className="font-medium text-concrete-900">RGI</span> 或{' '}
+                    <span className="font-medium text-concrete-900">Phenome</span> 檢測，結果一回來立即轉交。
                 </p>
 
                 {OPENING_PROMO.active && (
@@ -307,7 +308,7 @@ const GeneticTestPage: React.FC = () => (
                 <SectionHeader
                     index="03 · Pricing"
                     title="方案與價格"
-                    lead="先選方案，下方基因表會標出這個方案驗哪些、不驗哪些。自選基因勾到跟套組同價、而且都在套組範圍內時，會自動幫你換成套組。"
+                    lead="一隻一張卡，勾要驗的基因。兩家價格一樣，兩家都能驗的由本舍送較快的。填好按產生送件表，複製私訊給我們。"
                 />
                 <GeneticTestCalculator />
             </Card>
