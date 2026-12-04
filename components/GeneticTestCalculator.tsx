@@ -1,12 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, BadgePercent, Check, ChevronDown, Copy, Plus, Table2, Trash2, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AlertTriangle, BadgePercent, Check, ChevronDown, Copy, Plus, RotateCcw, Table2, Trash2, X } from 'lucide-react';
 import {
     ALL_GENE_GROUPS,
-    MULTI_PANEL_COVERAGE,
-    RECESSIVE_PANEL_COVERAGE,
-    MINI_PANEL_GROUPS,
     PHENOME_FULL_PANEL_COVERAGE,
-    PHENOME_RECESSIVE_COVERAGE,
     GENETIC_TEST_PRICING as P,
     LAB_NAME,
     Lab,
@@ -19,7 +15,7 @@ import {
 
 /* ---------- 基本資料 ---------- */
 
-type PlanId = 'single' | 'multi' | 'recessive' | 'mini';
+type PlanId = 'single' | 'multi';
 /** 兩家都能驗＝auto，由本舍送較快的那家 */
 type Route = Lab | 'auto';
 
@@ -28,10 +24,10 @@ type Snake = {
     note: string;
     known: string;
     plan: PlanId;
+    /** 自選勾的基因；全驗時只用來記「全驗沒包含、要另外加驗」的那幾個 */
     genes: string[];
-    miniGroups: string[];
-    /** 全驗、隱性全套要用哪一家的套組（兩家內容不同） */
-    panelLab: Lab;
+    /** 勾到超過全驗價、被自動換成全驗 */
+    autoSwitched?: boolean;
 };
 
 type Quote = { original: number; discount: number; total: number };
@@ -40,25 +36,11 @@ type Line = Quote & { route: Route; label: string };
 const twd = (n: number) => `NT$${Math.round(n).toLocaleString('en-US')}`;
 const num = (n: number) => Math.round(n).toLocaleString('en-US');
 
-const PLAN_NAME: Record<PlanId, string> = { single: '自選', multi: '全驗', recessive: '隱性全套', mini: '迷你套組' };
+const PLAN_NAME: Record<PlanId, string> = { single: '自選', multi: '全驗' };
 
-const COVERAGE: Record<'multi' | 'recessive', Record<Lab, Set<string>>> = {
-    multi: { rgi: new Set(MULTI_PANEL_COVERAGE), phenome: new Set(PHENOME_FULL_PANEL_COVERAGE) },
-    recessive: { rgi: new Set(RECESSIVE_PANEL_COVERAGE), phenome: new Set(PHENOME_RECESSIVE_COVERAGE) },
-};
-const PANEL_PRICE: Record<'multi' | 'recessive', number> = { multi: P.multiPanel, recessive: P.recessivePanel };
-
-/** 套組名稱，例如「全驗 50 項」「全驗 46 項＋性別」 */
-const panelLabel = (plan: 'multi' | 'recessive', lab: Lab) => {
-    const cov = COVERAGE[plan][lab];
-    const sex = cov.has('Male/Female');
-    return `${PLAN_NAME[plan]} ${cov.size - (sex ? 1 : 0)} 項${sex ? '＋性別' : ''}`;
-};
-
-const MINI_BY_GROUP = new Map(MINI_PANEL_GROUPS.map(m => [m.groupId, new Set(m.genes)]));
-const MINI_GROUP_OF = new Map<string, string>();
-MINI_PANEL_GROUPS.forEach(m => m.genes.forEach(g => MINI_GROUP_OF.set(g, m.groupId)));
-const GROUP_NAME = new Map(ALL_GENE_GROUPS.map(g => [g.id, g.name]));
+/** 全驗＝Phenome Full Panel */
+const FULL = new Set(PHENOME_FULL_PANEL_COVERAGE);
+const FULL_LABEL = `全驗 ${FULL.size - (FULL.has('Male/Female') ? 1 : 0)} 項＋性別`;
 
 /* ---------- 價格 ---------- */
 
@@ -66,56 +48,30 @@ const singleQuote = (n: number): Quote => {
     const original = singleTestPrice(n);
     return { original, discount: promoDiscount(n), total: original - promoDiscount(n) };
 };
-const panelQuote = (price: number): Quote => ({ original: price, discount: promoDiscount(1), total: price - promoDiscount(1) });
-const miniQuote = (k: number): Quote => {
-    const original = P.miniPanelPerGroup * k;
-    return { original, discount: promoDiscount(k), total: original - promoDiscount(k) };
-};
+const fullQuote = (): Quote => ({ original: P.multiPanel, discount: promoDiscount(1), total: P.multiPanel - promoDiscount(1) });
 
 /**
  * 一隻要送哪裡、各多少錢。
  * 自選：兩家都能驗＝Auto；只有一家能全包＝送那家；都包不了＝拆兩家，兩家都能驗的跟 RGI 那份一起送。
+ * 全驗：Phenome 全套，全驗沒包含的（只有 RGI 能驗）另外送 RGI 加驗。
  */
-function linesFor(s: Snake): Line[] {
-    if (s.plan === 'single') {
-        if (s.genes.length === 0) return [];
-        const rgiOnly = s.genes.filter(g => !labsFor(g).includes('phenome'));
-        const phOnly = s.genes.filter(g => !labsFor(g).includes('rgi'));
-        const line = (route: Route, genes: string[]): Line => ({ route, label: genes.join('、'), ...singleQuote(genes.length) });
-        if (rgiOnly.length === 0 && phOnly.length === 0) return [line('auto', s.genes)];
-        if (phOnly.length === 0) return [line('rgi', s.genes)];
-        if (rgiOnly.length === 0) return [line('phenome', s.genes)];
-        return [line('rgi', s.genes.filter(g => !phOnly.includes(g))), line('phenome', phOnly)];
+function linesFor(plan: PlanId, genes: string[]): Line[] {
+    const line = (route: Route, gs: string[], prefix = ''): Line => ({ route, label: prefix + gs.join('、'), ...singleQuote(gs.length) });
+    if (plan === 'multi') {
+        const extra = genes.filter(g => !FULL.has(g));
+        const full: Line = { route: 'phenome', label: FULL_LABEL, ...fullQuote() };
+        return extra.length ? [full, line('rgi', extra, '加驗 ')] : [full];
     }
-    if (s.plan === 'mini') {
-        if (s.miniGroups.length === 0) return [];
-        const names = s.miniGroups.map(id => GROUP_NAME.get(id)).join('、');
-        return [{ route: 'rgi', label: `迷你套組：${names}`, ...miniQuote(s.miniGroups.length) }];
-    }
-    return [{ route: s.panelLab, label: panelLabel(s.plan, s.panelLab), ...panelQuote(PANEL_PRICE[s.plan]) }];
+    if (genes.length === 0) return [];
+    const rgiOnly = genes.filter(g => !labsFor(g).includes('phenome'));
+    const phOnly = genes.filter(g => !labsFor(g).includes('rgi'));
+    if (rgiOnly.length === 0 && phOnly.length === 0) return [line('auto', genes)];
+    if (phOnly.length === 0) return [line('rgi', genes)];
+    if (rgiOnly.length === 0) return [line('phenome', genes)];
+    return [line('rgi', genes.filter(g => !phOnly.includes(g))), line('phenome', phOnly)];
 }
 
-type Suggestion = { plan: Exclude<PlanId, 'single'>; lab: Lab; groups: string[]; price: number; label: string };
-
-/** 自選的基因能被哪個套組完整涵蓋、而且最便宜；沒有就回 null */
-function cheapestPanelFor(genes: string[]): Suggestion | null {
-    if (genes.length === 0) return null;
-    const options: Suggestion[] = [];
-    (['recessive', 'multi'] as const).forEach(plan =>
-        (['rgi', 'phenome'] as const).forEach(lab => {
-            if (genes.every(g => COVERAGE[plan][lab].has(g))) {
-                options.push({ plan, lab, groups: [], price: panelQuote(PANEL_PRICE[plan]).total, label: panelLabel(plan, lab) });
-            }
-        }),
-    );
-    const miniGroups = genes.map(g => MINI_GROUP_OF.get(g));
-    if (miniGroups.every((g): g is string => !!g)) {
-        const groups = Array.from(new Set(miniGroups));
-        options.push({ plan: 'mini', lab: 'rgi', groups, price: miniQuote(groups.length).total, label: `迷你套組 ${groups.length} 群` });
-    }
-    if (options.length === 0) return null;
-    return options.reduce((best, o) => (o.price < best.price ? o : best));
-}
+const sumOf = (lines: Line[]) => lines.reduce((t, l) => t + l.total, 0);
 
 /* ---------- 編號：YYMMDD-NN ---------- */
 
@@ -133,15 +89,7 @@ function nextId(snakes: Snake[]): string {
     return `${prefix}-${String(max + 1).padStart(2, '0')}`;
 }
 
-const newSnake = (snakes: Snake[]): Snake => ({
-    id: nextId(snakes),
-    note: '',
-    known: '',
-    plan: 'single',
-    genes: [],
-    miniGroups: [],
-    panelLab: 'rgi',
-});
+const newSnake = (snakes: Snake[]): Snake => ({ id: nextId(snakes), note: '', known: '', plan: 'single', genes: [] });
 
 /* ---------- 暫存在這台裝置，重新整理不會不見 ---------- */
 
@@ -151,12 +99,23 @@ function loadSnakes(): Snake[] {
     try {
         const raw = localStorage.getItem(STORAGE_KEY);
         const parsed = raw ? JSON.parse(raw) : null;
-        if (Array.isArray(parsed) && parsed.length > 0 && parsed.every(s => typeof s?.id === 'string')) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0 && parsed.every(s => typeof s?.id === 'string')) {
+            // 舊版有隱性全套、迷你套組，已經拿掉，一律退回自選
+            return parsed.map(s => ({
+                id: s.id,
+                note: s.note ?? '',
+                known: s.known ?? '',
+                plan: s.plan === 'multi' ? 'multi' : 'single',
+                genes: Array.isArray(s.genes) ? s.genes.filter((g: unknown) => typeof g === 'string' && ALL_GENES.has(g)) : [],
+            }));
+        }
     } catch {
         /* 讀不到就從頭開始 */
     }
     return [newSnake([])];
 }
+
+const ALL_GENES = new Set(ALL_GENE_GROUPS.flatMap(g => g.genes));
 
 /* ---------- 小元件 ---------- */
 
@@ -220,62 +179,40 @@ const SnakeEditor: React.FC<{
     onChange: (patch: Partial<Snake>) => void;
     onRemove?: () => void;
 }> = ({ snake, lines, onChange, onRemove }) => {
-    const { plan, genes, miniGroups, panelLab } = snake;
+    const { plan, genes } = snake;
 
-    const toggleGene = (g: string) => onChange({ genes: genes.includes(g) ? genes.filter(x => x !== g) : [...genes, g] });
-    const toggleMini = (id: string) =>
-        onChange({ miniGroups: miniGroups.includes(id) ? miniGroups.filter(x => x !== id) : [...miniGroups, id] });
-
-    const suggestion = useMemo(() => (plan === 'single' ? cheapestPanelFor(genes) : null), [plan, genes]);
-    const showSuggestion = suggestion && singleQuote(genes.length).total >= suggestion.price;
-
-    const chipState = (g: string, groupId: string): ChipState => {
-        if (plan === 'single') return genes.includes(g) ? 'selected' : 'available';
-        if (plan === 'mini') {
-            const cov = MINI_BY_GROUP.get(groupId);
-            if (!cov || !cov.has(g)) return 'excluded';
-            return miniGroups.includes(groupId) ? 'selected' : 'available';
+    /** 勾完如果全驗不比較貴，就自動換成全驗 */
+    const toggleGene = (g: string) => {
+        const next = genes.includes(g) ? genes.filter(x => x !== g) : [...genes, g];
+        if (plan === 'single' && next.length > genes.length && sumOf(linesFor('multi', next)) <= sumOf(linesFor('single', next))) {
+            onChange({ genes: next, plan: 'multi', autoSwitched: true });
+            return;
         }
-        return COVERAGE[plan][panelLab].has(g) ? 'selected' : 'excluded';
+        onChange({ genes: next });
+    };
+
+    const chipState = (g: string): ChipState => {
+        if (plan === 'multi' && FULL.has(g)) return 'selected';
+        return genes.includes(g) ? 'selected' : 'available';
     };
 
     const groupMeta = (group: GeneGroup) => {
-        if (plan === 'single') {
-            const k = group.genes.filter(g => genes.includes(g)).length;
-            return k > 0 ? `已選 ${k}` : '';
-        }
-        if (plan === 'mini') return MINI_BY_GROUP.has(group.id) ? `整群 ${twd(miniQuote(1).total)}` : '';
-        const cov = COVERAGE[plan][panelLab];
-        const k = group.genes.filter(g => cov.has(g)).length;
-        return k === 0 ? '不在方案內' : `驗 ${k}／${group.genes.length}`;
+        const k = group.genes.filter(g => chipState(g) === 'selected').length;
+        return k > 0 ? `已選 ${k}` : '';
     };
 
     const hint =
         plan === 'single'
-            ? `${twd(singleQuote(1).total)} 起，第 2 個起每個 +${twd(P.singleAdditional - promoDiscount(1))}`
-            : plan === 'mini'
-                ? `只有 RGI・每群 ${twd(miniQuote(1).total)}・點群名整群選`
-                : `固定價 ${twd(panelQuote(PANEL_PRICE[plan]).total)}・灰色劃掉的不在方案內`;
+            ? `${twd(singleQuote(1).total)} 起，第 2 個起每個 +${twd(P.singleAdditional - promoDiscount(1))}；勾到超過全驗價會自動換成全驗`
+            : `固定 ${twd(fullQuote().total)}，綠色都會驗；藍框的只有 RGI 能驗，可以另外勾加驗`;
 
-    const split = lines.length > 1;
+    const split = plan === 'single' && lines.length > 1;
 
     return (
         <div className="border-t border-concrete-200 bg-concrete-50 px-3 py-4 md:px-4 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                <input
-                    className={inputClass}
-                    value={snake.note}
-                    onChange={e => onChange({ note: e.target.value })}
-                    placeholder="備註名（選填）"
-                    aria-label="備註名"
-                />
-                <input
-                    className={inputClass}
-                    value={snake.known}
-                    onChange={e => onChange({ known: e.target.value })}
-                    placeholder="已知基因（選填）"
-                    aria-label="已知基因"
-                />
+                <input className={inputClass} value={snake.note} onChange={e => onChange({ note: e.target.value })} placeholder="備註名（選填）" aria-label="備註名" />
+                <input className={inputClass} value={snake.known} onChange={e => onChange({ known: e.target.value })} placeholder="已知基因（選填）" aria-label="已知基因" />
             </div>
 
             {/* 方案 */}
@@ -285,109 +222,64 @@ const SnakeEditor: React.FC<{
                         key={id}
                         role="tab"
                         aria-selected={plan === id}
-                        onClick={() => onChange({ plan: id })}
-                        className={`flex-1 text-[13px] py-2 rounded-md transition-colors ${plan === id ? 'bg-white text-concrete-900 font-bold shadow-sm' : 'text-zinc-600'
-                            }`}
+                        onClick={() => onChange({ plan: id, autoSwitched: false })}
+                        className={`flex-1 text-[13px] py-2 rounded-md transition-colors ${plan === id ? 'bg-white text-concrete-900 font-bold shadow-sm' : 'text-zinc-600'}`}
                     >
-                        {id === 'recessive' ? '隱性' : id === 'mini' ? '迷你' : PLAN_NAME[id]}
+                        {id === 'multi' ? `全驗 ${twd(fullQuote().total)}` : PLAN_NAME[id]}
                     </button>
                 ))}
             </div>
 
-            {(plan === 'multi' || plan === 'recessive') && (
-                <div className="grid grid-cols-2 gap-2">
-                    {(['rgi', 'phenome'] as const).map(lab => (
-                        <button
-                            key={lab}
-                            onClick={() => onChange({ panelLab: lab })}
-                            aria-pressed={panelLab === lab}
-                            className={`text-left rounded-lg border px-3 py-2 transition-colors ${panelLab === lab ? 'border-urban-green bg-white ring-1 ring-urban-green' : 'border-concrete-200 bg-white'
-                                }`}
-                        >
-                            <span className={`block text-xs font-bold ${lab === 'rgi' ? 'text-blue-700' : 'text-violet-700'}`}>{LAB_NAME[lab]}</span>
-                            <span className="block text-[13px] text-concrete-900">{panelLabel(plan, lab).replace(`${PLAN_NAME[plan]} `, '')}</span>
-                        </button>
-                    ))}
-                </div>
-            )}
-
-            <p className="text-xs text-zinc-600">{hint}</p>
-
-            {showSuggestion && suggestion && (
+            {snake.autoSwitched && plan === 'multi' ? (
                 <div className="flex items-center gap-3 rounded-lg border border-urban-green/25 bg-urban-green/10 px-3 py-2.5">
-                    <p className="text-[13px] text-concrete-900 flex-1">
-                        改用{suggestion.label}（{LAB_NAME[suggestion.lab]}）只要 {twd(suggestion.price)}
-                    </p>
+                    <p className="text-[13px] text-concrete-900 flex-1">勾的金額已達全驗價，自動換成全驗，多驗不加錢。</p>
                     <button
-                        onClick={() =>
-                            onChange({ plan: suggestion.plan, panelLab: suggestion.lab, ...(suggestion.plan === 'mini' ? { miniGroups: suggestion.groups } : {}) })
-                        }
-                        className="text-xs font-bold text-urban-green underline whitespace-nowrap"
+                        onClick={() => onChange({ plan: 'single', autoSwitched: false })}
+                        className="flex items-center gap-1 text-xs text-concrete-900 underline whitespace-nowrap"
                     >
-                        切換
+                        <RotateCcw size={12} />
+                        改回自選
                     </button>
                 </div>
+            ) : (
+                <p className="text-xs text-zinc-600">{hint}</p>
             )}
 
             {/* 基因表 */}
             <div className="space-y-4">
                 {ALL_GENE_GROUPS.map(group => {
-                    const miniAvailable = plan === 'mini' && MINI_BY_GROUP.has(group.id);
-                    const miniOn = miniGroups.includes(group.id);
                     const meta = groupMeta(group);
-                    const title = (
-                        <>
-                            <span className="text-sm font-bold text-concrete-900">{group.name}</span>
-                            <span className="hidden sm:inline text-xs text-concrete-400 ml-1.5">{group.englishName}</span>
-                        </>
-                    );
                     return (
                         <div key={group.id}>
                             <div className="flex items-center justify-between gap-2 mb-2">
-                                {miniAvailable ? (
-                                    <button onClick={() => toggleMini(group.id)} aria-pressed={miniOn} className="flex items-center gap-2 text-left">
-                                        <span
-                                            className={`w-4 h-4 rounded border flex items-center justify-center flex-shrink-0 ${miniOn ? 'bg-urban-green border-urban-green text-white' : 'bg-white border-concrete-300'
-                                                }`}
-                                        >
-                                            {miniOn && <Check size={11} strokeWidth={3} />}
-                                        </span>
-                                        <span>{title}</span>
-                                    </button>
-                                ) : (
-                                    <p>{title}</p>
-                                )}
+                                <p>
+                                    <span className="text-sm font-bold text-concrete-900">{group.name}</span>
+                                    <span className="hidden sm:inline text-xs text-concrete-400 ml-1.5">{group.englishName}</span>
+                                </p>
                                 {meta && <span className="text-[11px] text-concrete-400 whitespace-nowrap">{meta}</span>}
                             </div>
                             <div className="flex flex-wrap gap-1.5">
                                 {group.genes.map(gene => {
-                                    const state = chipState(gene, group.id);
+                                    const state = chipState(gene);
                                     const only = onlyLab(gene);
+                                    const cls = chipClass(state, only);
                                     const content = (
                                         <>
                                             {gene === 'Male/Female' ? 'Male / Female' : gene}
                                             {only && <OnlyTag lab={only} on={state === 'selected'} />}
                                         </>
                                     );
-                                    const cls = chipClass(state, only);
-                                    if (plan === 'single') {
+                                    if (plan === 'multi' && FULL.has(gene)) {
                                         return (
-                                            <button key={gene} onClick={() => toggleGene(gene)} aria-pressed={state === 'selected'} className={cls}>
+                                            <span key={gene} className={cls}>
                                                 {content}
-                                            </button>
-                                        );
-                                    }
-                                    if (plan === 'mini' && state !== 'excluded') {
-                                        return (
-                                            <button key={gene} onClick={() => toggleMini(group.id)} aria-pressed={state === 'selected'} className={cls}>
-                                                {content}
-                                            </button>
+                                            </span>
                                         );
                                     }
                                     return (
-                                        <span key={gene} className={cls}>
+                                        <button key={gene} onClick={() => toggleGene(gene)} aria-pressed={state === 'selected'} className={cls}>
                                             {content}
-                                        </span>
+                                        </button>
                                     );
                                 })}
                             </div>
@@ -404,6 +296,8 @@ const SnakeEditor: React.FC<{
                             <AlertTriangle size={15} className="flex-shrink-0 mt-0.5" />
                             <span>沒有一家能全部驗，要分兩家送。蛇蛻請準備大一點，我們會分成兩份寄。</span>
                         </p>
+                    ) : plan === 'multi' ? (
+                        <p>全驗送 Phenome{lines.length > 1 ? '，加驗的送 RGI，蛇蛻請準備大一點' : ''}。</p>
                     ) : lines[0].route === 'auto' ? (
                         <p>兩家都能驗：Auto，由本舍送較快的那家。</p>
                     ) : (
@@ -559,7 +453,7 @@ const GeneticTestCalculator: React.FC = () => {
         if (openId === id) setOpenId(null);
     };
 
-    const rows: Row[] = snakes.map(snake => ({ snake, lines: linesFor(snake) }));
+    const rows: Row[] = snakes.map(snake => ({ snake, lines: linesFor(snake.plan, snake.genes) }));
     const filled = rows.filter(r => r.lines.length > 0);
     const total = filled.reduce((sum, r) => sum + r.lines.reduce((t, l) => t + l.total, 0), 0);
     const discount = filled.reduce((sum, r) => sum + r.lines.reduce((t, l) => t + l.discount, 0), 0);
@@ -594,8 +488,7 @@ const GeneticTestCalculator: React.FC = () => {
                 {rows.map(({ snake, lines }) => {
                     const open = openId === snake.id;
                     const sum = lines.reduce((t, l) => t + l.total, 0);
-                    const summary =
-                        snake.plan === 'single' ? snake.genes.join('、') : lines[0]?.label ?? '';
+                    const summary = snake.plan === 'single' ? snake.genes.join('、') : lines.map(l => l.label).join('＋');
                     return (
                         <div
                             key={snake.id}
