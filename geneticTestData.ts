@@ -6,12 +6,11 @@
  * 兩家都能驗的組合顯示「Auto」，由本舍決定送處理較快的那家。
  *
  * RGI：2026-12-05 對照 https://cltch.io/help/genetic-testing/ 核對（RGI 現在透過 Cltch 接單）。
- *   59 項檢測（Butter / Lesser 算一項）＋性別。美金價：性別 US$25、單一基因 US$34、2 項 US$48、3 項 US$64、4 項以上 US$80（第 5 項起每項 +US$13）。
+ *   59 項檢測（Butter / Lesser 算一項）＋性別。
  *   頁面上已經沒有 50 Morph Panel、迷你套組、隱性套組；Honey、Furrow、Banana、TCR Sunset 也不在清單上，已移除。
  *   Butter 與 Lesser 在 RGI 是同一個檢測（Butter / Lesser）。
  * Phenome：2026-12-04 對照 https://phenome.com/product/ball-python/ 的 reptile_genetic_assay 設定核對：
- *   46 個基因＋性別（Full Panel US$125，選 19 項以上自動用全套價）、1–10 項 US$35–85。
- *   本站的「全驗」就是 Phenome Full Panel。2026-09 曾經下架，當時的舊資料在 archive/phenome-2026-09/。
+ *   46 個基因＋性別。本站的「全驗」就是 Phenome Full Panel。
  */
 
 export type Lab = 'rgi' | 'phenome';
