@@ -14,3 +14,5 @@
 
 資料原樣保存在 `phenome-data.ts.txt`（副檔名為 `.txt`，不會被 TypeScript 編譯，也不會進 bundle）。
 階梯價已於 2026-09-04 核對過 phenome.com/price-list，與封存資料一致。
+
+**2026-12-04 恢復**：使用者決定改成 RGI + Phenome 兩家並列，資料已依 phenome.com 最新內容重新整理進 `geneticTestData.ts`（46 個基因＋性別、隱性 18 個）。這裡的檔案只留作歷史紀錄。
