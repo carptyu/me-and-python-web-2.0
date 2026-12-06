@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { AlertTriangle, BadgePercent, Check, ChevronDown, Copy, Plus, RotateCcw, Table2, Trash2, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, BadgePercent, Check, ChevronDown, Copy, Loader2, Plus, RotateCcw, Table2, Trash2, X } from 'lucide-react';
 import {
     ALL_GENE_GROUPS,
     PHENOME_FULL_PANEL_COVERAGE,
@@ -20,7 +20,10 @@ type PlanId = 'single' | 'multi';
 type Route = Lab | 'auto';
 
 type Snake = {
+    /** 只在這台裝置用來分辨卡片 */
     id: string;
+    /** 送件編號（YYMMDD-NN），按產生送件表時才向伺服器取，全站不重複 */
+    code?: string;
     note: string;
     known: string;
     plan: PlanId;
@@ -73,27 +76,41 @@ function linesFor(plan: PlanId, genes: string[]): Line[] {
 
 const sumOf = (lines: Line[]) => lines.reduce((t, l) => t + l.total, 0);
 
-/* ---------- 編號：YYMMDD-NN ---------- */
+/* ---------- 送件編號：按產生送件表時向伺服器取號（/api/gene-test-id），全站不重複 ---------- */
 
-const todayPrefix = () => {
-    const d = new Date();
-    return `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
-};
+const localKey = () => `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
-/** 今天的下一個編號：今天已有的最大序號 + 1 */
-function nextId(snakes: Snake[]): string {
-    const prefix = todayPrefix();
-    const max = snakes
-        .filter(s => s.id.startsWith(`${prefix}-`))
-        .reduce((m, s) => Math.max(m, Number(s.id.slice(prefix.length + 1)) || 0), 0);
-    return `${prefix}-${String(max + 1).padStart(2, '0')}`;
+const newSnake = (): Snake => ({ id: localKey(), note: '', known: '', plan: 'single', genes: [] });
+
+const CODE_PATTERN = /^\d{6}-\d{2,3}$/;
+
+/** 取 count 個號；失敗回 null，前端改用「待編號」 */
+async function fetchCodes(count: number): Promise<string[] | null> {
+    try {
+        const res = await fetch('/api/gene-test-id', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ count }),
+        });
+        if (!res.ok) return null;
+        const data = await res.json();
+        const ids: unknown = data?.ids;
+        if (!Array.isArray(ids) || ids.length !== count || !ids.every(i => typeof i === 'string' && CODE_PATTERN.test(i))) return null;
+        return ids as string[];
+    } catch {
+        return null;
+    }
 }
 
-const newSnake = (snakes: Snake[]): Snake => ({ id: nextId(snakes), note: '', known: '', plan: 'single', genes: [] });
+const PENDING = '待編號';
+const codeOf = (s: Snake) => s.code ?? PENDING;
 
 /* ---------- 暫存在這台裝置，重新整理不會不見 ---------- */
 
-const STORAGE_KEY = 'genetic-test-snakes-v1';
+const STORAGE_KEY = 'genetic-test-snakes-v2';
+const NAME_KEY = 'genetic-test-customer-name';
+/** 客人名稱最多幾個字 */
+const NAME_MAX = 40;
 
 function loadSnakes(): Snake[] {
     try {
@@ -103,6 +120,7 @@ function loadSnakes(): Snake[] {
             // 舊版有隱性全套、迷你套組，已經拿掉，一律退回自選
             return parsed.map(s => ({
                 id: s.id,
+                code: typeof s.code === 'string' && CODE_PATTERN.test(s.code) ? s.code : undefined,
                 note: s.note ?? '',
                 known: s.known ?? '',
                 plan: s.plan === 'multi' ? 'multi' : 'single',
@@ -112,7 +130,15 @@ function loadSnakes(): Snake[] {
     } catch {
         /* 讀不到就從頭開始 */
     }
-    return [newSnake([])];
+    return [newSnake()];
+}
+
+function loadName(): string {
+    try {
+        return (localStorage.getItem(NAME_KEY) ?? '').slice(0, NAME_MAX);
+    } catch {
+        return '';
+    }
 }
 
 const ALL_GENES = new Set(ALL_GENE_GROUPS.flatMap(g => g.genes));
@@ -325,21 +351,28 @@ const formatDate = () => {
 
 type Row = { snake: Snake; lines: Line[] };
 
-function buildText(rows: Row[], total: number, discount: number): string {
-    const out = [`【基因檢測送件】${formatDate()}・${rows.length} 隻`];
+function buildText(name: string, rows: Row[], total: number, discount: number): string {
+    const out = [`【基因檢測送件】${formatDate()}・${rows.length} 隻`, `客人：${name.trim()}`];
     rows.forEach(({ snake, lines }) => {
-        lines.forEach(l => out.push(`${snake.id}｜${routeName(l.route)}｜${l.label}｜${twd(l.total)}`));
+        lines.forEach(l => out.push(`${codeOf(snake)}｜${routeName(l.route)}｜${l.label}｜${twd(l.total)}`));
         const extra = [snake.note.trim() && `備註：${snake.note.trim()}`, snake.known.trim() && `已知：${snake.known.trim()}`].filter(Boolean);
         if (extra.length) out.push(`　${extra.join('｜')}`);
     });
     out.push(`合計 ${twd(total)}${discount > 0 ? `（已含${OPENING_PROMO.name} −${twd(discount)}）` : ''}`);
     if (rows.some(r => r.lines.some(l => l.route === 'auto'))) out.push('Auto＝兩家都能驗，由本舍送較快的');
+    if (rows.some(r => !r.snake.code)) out.push(`${PENDING}＝編號暫時取不到，由本舍收到後補上`);
     return out.join('\n');
 }
 
-const SummarySheet: React.FC<{ rows: Row[]; total: number; discount: number; onClose: () => void }> = ({ rows, total, discount, onClose }) => {
+const SummarySheet: React.FC<{ name: string; rows: Row[]; total: number; discount: number; onClose: () => void }> = ({
+    name,
+    rows,
+    total,
+    discount,
+    onClose,
+}) => {
     const [copied, setCopied] = useState(false);
-    const text = buildText(rows, total, discount);
+    const text = buildText(name, rows, total, discount);
 
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -368,7 +401,7 @@ const SummarySheet: React.FC<{ rows: Row[]; total: number; discount: number; onC
             <div className="relative bg-white w-full md:max-w-lg max-h-[90dvh] rounded-t-2xl md:rounded-2xl flex flex-col">
                 <div className="flex items-center justify-between px-4 py-3 border-b border-concrete-200">
                     <p className="font-bold text-concrete-900">
-                        送件表 <span className="text-xs font-normal text-concrete-400 ml-1">{formatDate()}</span>
+                        送件表 <span className="text-xs font-normal text-concrete-400 ml-1">{formatDate()}・{name.trim()}</span>
                     </p>
                     <button onClick={onClose} className="p-1 text-concrete-400 hover:text-concrete-900" aria-label="關閉">
                         <X size={20} />
@@ -388,7 +421,7 @@ const SummarySheet: React.FC<{ rows: Row[]; total: number; discount: number; onC
                             {rows.map(({ snake, lines }) =>
                                 lines.map((l, i) => (
                                     <tr key={`${snake.id}-${i}`} className="border-t border-concrete-200 align-top">
-                                        <td className="py-2 pr-2 font-bold tabular-nums whitespace-nowrap">{i === 0 ? snake.id : ''}</td>
+                                        <td className="py-2 pr-2 font-bold tabular-nums whitespace-nowrap">{i === 0 ? codeOf(snake) : ''}</td>
                                         <td className="py-2 pr-2">
                                             <RouteBadge route={l.route} />
                                         </td>
@@ -432,6 +465,18 @@ const GeneticTestCalculator: React.FC = () => {
     const [snakes, setSnakes] = useState<Snake[]>(loadSnakes);
     const [openId, setOpenId] = useState<string | null>(() => snakes[0]?.id ?? null);
     const [sheet, setSheet] = useState(false);
+    const [name, setName] = useState(loadName);
+    const [nameError, setNameError] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const nameRef = useRef<HTMLInputElement>(null);
+
+    useEffect(() => {
+        try {
+            localStorage.setItem(NAME_KEY, name);
+        } catch {
+            /* 存不了沒關係 */
+        }
+    }, [name]);
 
     useEffect(() => {
         try {
@@ -443,13 +488,13 @@ const GeneticTestCalculator: React.FC = () => {
 
     const update = (id: string, patch: Partial<Snake>) => setSnakes(list => list.map(s => (s.id === id ? { ...s, ...patch } : s)));
     const add = () => {
-        const s = newSnake(snakes);
+        const s = newSnake();
         setSnakes([...snakes, s]);
         setOpenId(s.id);
     };
     const remove = (id: string) => {
         const next = snakes.filter(s => s.id !== id);
-        setSnakes(next.length ? next : [newSnake([])]);
+        setSnakes(next.length ? next : [newSnake()]);
         if (openId === id) setOpenId(null);
     };
 
@@ -457,6 +502,27 @@ const GeneticTestCalculator: React.FC = () => {
     const filled = rows.filter(r => r.lines.length > 0);
     const total = filled.reduce((sum, r) => sum + r.lines.reduce((t, l) => t + l.total, 0), 0);
     const discount = filled.reduce((sum, r) => sum + r.lines.reduce((t, l) => t + l.discount, 0), 0);
+
+    /** 產生送件表：先確認有填名稱，再幫還沒有編號的取號 */
+    const generate = async () => {
+        if (!name.trim()) {
+            setNameError(true);
+            nameRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            nameRef.current?.focus({ preventScroll: true });
+            return;
+        }
+        const need = filled.filter(r => !r.snake.code).map(r => r.snake.id);
+        if (need.length > 0) {
+            setBusy(true);
+            const codes = await fetchCodes(need.length);
+            setBusy(false);
+            if (codes) {
+                const byId = new Map(need.map((id, i) => [id, codes[i]]));
+                setSnakes(list => list.map(s => (byId.has(s.id) ? { ...s, code: byId.get(s.id) } : s)));
+            }
+        }
+        setSheet(true);
+    };
 
     return (
         <div>
@@ -468,6 +534,30 @@ const GeneticTestCalculator: React.FC = () => {
                     </p>
                 </div>
             )}
+
+            <div className="mb-4">
+                <label htmlFor="gene-test-name" className="block text-sm font-bold text-concrete-900 mb-1.5">
+                    你的名稱 <span className="text-red-600 font-normal text-xs">必填</span>
+                </label>
+                <input
+                    id="gene-test-name"
+                    ref={nameRef}
+                    className={`${inputClass} ${nameError && !name.trim() ? 'border-red-400 focus:border-red-500' : ''}`}
+                    value={name}
+                    maxLength={NAME_MAX}
+                    autoComplete="nickname"
+                    onChange={e => {
+                        setName(e.target.value);
+                        if (e.target.value.trim()) setNameError(false);
+                    }}
+                    placeholder="IG、FB 或 LINE 的帳號名稱"
+                    aria-invalid={nameError && !name.trim()}
+                    aria-describedby="gene-test-name-hint"
+                />
+                <p id="gene-test-name-hint" className={`text-xs mt-1.5 ${nameError && !name.trim() ? 'text-red-600' : 'text-zinc-600'}`}>
+                    {nameError && !name.trim() ? '請先填名稱，我們才知道是誰送的。' : '填你私訊我們用的帳號名稱，我們才找得到你。'}
+                </p>
+            </div>
 
             <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-zinc-600 mb-3">
                 <span className="flex items-center gap-1.5">
@@ -485,7 +575,7 @@ const GeneticTestCalculator: React.FC = () => {
             </div>
 
             <div className="space-y-2.5">
-                {rows.map(({ snake, lines }) => {
+                {rows.map(({ snake, lines }, index) => {
                     const open = openId === snake.id;
                     const sum = lines.reduce((t, l) => t + l.total, 0);
                     const summary = snake.plan === 'single' ? snake.genes.join('、') : lines.map(l => l.label).join('＋');
@@ -500,7 +590,7 @@ const GeneticTestCalculator: React.FC = () => {
                                 className="w-full flex items-center gap-2 px-3 py-2.5 md:px-4 text-left"
                             >
                                 <span className="flex-1 min-w-0">
-                                    <span className="block font-bold tabular-nums text-concrete-900 text-[15px] leading-tight">{snake.id}</span>
+                                    <span className="block font-bold tabular-nums text-concrete-900 text-[15px] leading-tight">{snake.code ?? `第 ${index + 1} 隻`}</span>
                                     <span className="block text-xs text-zinc-600 truncate mt-0.5">
                                         {summary || <span className="text-concrete-400">尚未選擇</span>}
                                         {snake.note.trim() && <span className="text-concrete-400">・{snake.note.trim()}</span>}
@@ -547,17 +637,17 @@ const GeneticTestCalculator: React.FC = () => {
                         <p className="text-xl font-bold text-urban-green tabular-nums">{twd(total)}</p>
                     </div>
                     <button
-                        onClick={() => setSheet(true)}
-                        disabled={filled.length === 0}
+                        onClick={generate}
+                        disabled={filled.length === 0 || busy}
                         className="flex items-center gap-2 bg-concrete-900 text-white px-5 py-3 rounded-lg text-sm font-medium hover:bg-concrete-800 transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
                     >
-                        <Table2 size={16} />
-                        產生送件表
+                        {busy ? <Loader2 size={16} className="animate-spin" /> : <Table2 size={16} />}
+                        {busy ? '取號中' : '產生送件表'}
                     </button>
                 </div>
             </div>
 
-            {sheet && <SummarySheet rows={filled} total={total} discount={discount} onClose={() => setSheet(false)} />}
+            {sheet && <SummarySheet name={name} rows={filled} total={total} discount={discount} onClose={() => setSheet(false)} />}
         </div>
     );
 };
