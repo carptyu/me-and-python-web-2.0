@@ -4,7 +4,7 @@
 
 import type { TermsSection } from './importTermsData';
 
-export const PRIVACY_VERSION = '2026-12-03';
+export const PRIVACY_VERSION = '2026-12-06';
 
 export const PRIVACY_INTRO =
     '迷蟒 Me&Python（以下稱「我們」）重視你的隱私。本政策說明你瀏覽本網站，以及透過 Instagram、Facebook、LINE 向我們詢問或下單時，我們會收集哪些個人資料、如何使用、保存多久，以及你可以行使的權利。';
@@ -19,6 +19,8 @@ export const PRIVACY_SECTIONS: TermsSection[] = [
             { lead: '不使用 Cookie', text: '本網站不設置任何 Cookie，也沒有使用 Google Analytics、Meta Pixel 或其他廣告追蹤工具，因此不會跨網站追蹤你。' },
             { lead: '匿名流量統計', text: '我們使用 Vercel Web Analytics 與 Speed Insights 了解網站使用情形與載入速度。收集的內容為瀏覽的頁面、來源網址、國家地區、裝置與瀏覽器類型等彙總數據；不使用 Cookie，不會保存你的 IP 位址，也無法用來辨識你是誰。' },
             { lead: '主機紀錄', text: '網站由 Vercel 代管。和所有網站一樣，伺服器在傳送網頁時會短暫處理你的 IP 位址等連線資訊，僅用於傳送網頁、維護安全與排除故障。' },
+            { lead: '基因檢測試算', text: '基因檢測頁填的名稱、蛇隻與勾選的基因只存在你自己的瀏覽器（localStorage），不會傳到我們的伺服器；要送件時由你自己複製送件表私訊給我們。清除瀏覽器資料即可刪除。' },
+            { lead: '送件編號', text: '按「產生送件表」時，網站只會向伺服器索取編號的數量，不會傳送名稱或檢測內容。為了防止濫用，伺服器會把你的 IP 位址加密雜湊後（無法還原成原本的 IP）當作次數計算，1 小時後自動刪除；資料存放在 Upstash（Redis 資料庫服務）。' },
             { lead: '字型與圖片', text: '網站使用的字型與圖片都由本站自己的伺服器提供，不會因此把你的連線資訊傳給 Google 或其他第三方。' },
         ],
     },
