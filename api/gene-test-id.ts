@@ -28,13 +28,32 @@ const PREVIEW_HOST = /^me-and-python-web-20-[a-z0-9-]+-carps-projects-7b7e00fb\.
 
 type Env = { url?: string; token?: string; salt?: string };
 
-const readEnv = (): Env => {
-    const env: Record<string, string | undefined> = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
-    return {
-        url: env.KV_REST_API_URL || env.UPSTASH_REDIS_REST_URL,
-        token: env.KV_REST_API_TOKEN || env.UPSTASH_REDIS_REST_TOKEN,
-        salt: env.GENE_TEST_IP_SALT || env.KV_REST_API_TOKEN || env.UPSTASH_REDIS_REST_TOKEN,
-    };
+/**
+ * 找 Upstash 的 REST 網址與 token。Vercel 整合會依「Custom Prefix」幫變數加前綴
+ * （預設 STORAGE → STORAGE_KV_REST_API_URL…），所以先找常見名稱，再找任何以這些字尾結尾的變數。
+ * 只用 REST 網址（https://），不用 redis:// 開頭的連線字串。
+ */
+const URL_NAMES = ['KV_REST_API_URL', 'UPSTASH_REDIS_REST_URL'];
+const TOKEN_NAMES = ['KV_REST_API_TOKEN', 'UPSTASH_REDIS_REST_TOKEN'];
+
+function pick(env: Record<string, string | undefined>, names: string[], valid: (v: string) => boolean): string | undefined {
+    for (const n of names) {
+        const v = env[n];
+        if (v && valid(v)) return v;
+    }
+    for (const n of names) {
+        const key = Object.keys(env).sort().find(k => k.endsWith(`_${n}`) && !!env[k] && valid(env[k]!));
+        if (key) return env[key];
+    }
+    return undefined;
+}
+
+export const readEnv = (source?: Record<string, string | undefined>): Env => {
+    const env: Record<string, string | undefined> =
+        source ?? (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {};
+    const url = pick(env, URL_NAMES, v => v.startsWith('https://'));
+    const token = pick(env, TOKEN_NAMES, v => v.length > 0);
+    return { url, token, salt: env.GENE_TEST_IP_SALT || token };
 };
 
 const json = (status: number, body: unknown, extra: Record<string, string> = {}) =>
