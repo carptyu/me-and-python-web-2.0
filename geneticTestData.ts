@@ -5,12 +5,11 @@
  * 兩家用同一套台幣價格（2026-12-04 決定）：客人送哪家都付一樣的錢。
  * 兩家都能驗的組合顯示「Auto」，由本舍決定送處理較快的那家。
  *
- * RGI：2026-12-05 對照 https://cltch.io/help/genetic-testing/ 核對（RGI 現在透過 Cltch 接單）。
- *   59 項檢測（Butter / Lesser 算一項）＋性別。
- *   頁面上已經沒有 50 Morph Panel、迷你套組、隱性套組；Honey、Furrow、Banana、TCR Sunset 也不在清單上，已移除。
- *   Butter 與 Lesser 在 RGI 是同一個檢測（Butter / Lesser）。
+ * RGI：2026-12-07 依使用者提供的 RGI 下單畫面截圖更新（Cltch 公開說明頁較舊，以下單畫面為準）。
+ *   A／B 分型（例如 Yellow Belly A／B）合併成一項顯示，畫面上劃掉的項目不列入。
+ *   RGI 全驗＝RGI 全部項目＋性別。
  * Phenome：2026-12-04 對照 https://phenome.com/product/ball-python/ 的 reptile_genetic_assay 設定核對：
- *   46 個基因＋性別。本站的「全驗」就是 Phenome Full Panel。
+ *   46 個基因＋性別（Phenome Full Panel）。
  */
 
 export type Lab = 'rgi' | 'phenome';
@@ -31,7 +30,7 @@ export const GENETIC_TEST_PRICING = {
   singleFirst: 1500,
   /** 自選基因：同一片蛇蛻加測，每個 */
   singleAdditional: 600,
-  /** 全驗（Phenome Full Panel），固定價 */
+  /** 全驗（RGI 或 Phenome 全套），固定價 */
   multiPanel: 4500,
 } as const;
 
@@ -57,7 +56,7 @@ export function promoDiscount(units: number): number {
   return OPENING_PROMO.active && units > 0 ? OPENING_PROMO.perItem * units : 0;
 }
 
-/** 兩家合起來全部可測的項目（63 個基因＋性別），依等位基因群分組。其他清單都以這裡的名稱為準。 */
+/** 兩家合起來全部可測的項目，，依等位基因群分組。其他清單都以這裡的名稱為準。 */
 export const ALL_GENE_GROUPS: GeneGroup[] = [
   {
     id: 'super-stripe',
@@ -75,7 +74,7 @@ export const ALL_GENE_GROUPS: GeneGroup[] = [
     id: 'bel',
     name: '藍眼白化群',
     englishName: 'Blue Eyed Lucy Complex',
-    genes: ['Mojave', 'Special', 'Special (Noco)', 'Bamboo', 'Phantom/Mystic', 'Lesser', 'Butter', 'Russo'],
+    genes: ['Mojave', 'Special', 'Special (Noco)', 'Bamboo', 'Phantom/Mystic', 'Lesser', 'Butter', 'Russo', 'Honey'],
   },
   {
     id: 'blel',
@@ -95,7 +94,7 @@ export const ALL_GENE_GROUPS: GeneGroup[] = [
     englishName: 'Other Dominant Genes',
     genes: [
       'Acid', 'Red Stripe', 'Leopard', 'Orange Dream', 'Hurricane/Trick/Blitz', 'Pastel', 'GHI', 'Lace',
-      'Pinstripe', 'Stranger', 'NR Mandarin',
+      'Pinstripe', 'Banana', 'Stranger', 'NR Mandarin',
     ],
   },
   {
@@ -104,7 +103,7 @@ export const ALL_GENE_GROUPS: GeneGroup[] = [
     englishName: 'Recessive Genes',
     genes: [
       'Albino', 'Candy/Toffee', 'Lavender Albino', 'Ultramel', 'Clown', 'Cryptic', 'Piebald', 'Desert Ghost',
-      'Genetic Stripe', 'Hypo', 'Sunset', 'Axanthic - VPI', 'Axanthic - TSK/Black', 'Axanthic - GCR/MJ',
+      'Genetic Stripe', 'Hypo', 'Sunset', 'TCR Sunset', 'Axanthic - VPI', 'Axanthic - TSK/Black', 'Axanthic - GCR/MJ',
       'Puzzle', 'Monsoon', 'Dark Matter', 'Monarch', 'Zebra', 'Rainbow',
     ],
   },
@@ -118,24 +117,34 @@ export const ALL_GENE_GROUPS: GeneGroup[] = [
 
 /* ---------- 兩家實驗室的涵蓋範圍 ---------- */
 
-/** 只有 RGI 能驗（17 個） */
-export const RGI_ONLY: string[] = [
-  'Black Pastel', 'Barnhart Black Pastel', 'Cinnamon', 'Huffman', 'Special (Noco)', 'Butter', 'Blackhead',
-  'Hidden Gene Woma', 'Woma', 'Acid', 'Red Stripe', 'Leopard', 'Orange Dream', 'Pastel', 'Pinstripe',
-  'Axanthic - GCR/MJ', 'Dark Matter',
+/** RGI 能驗的全部項目（含性別），也就是 RGI 全驗的內容 */
+export const RGI_TESTS: string[] = [
+  'Het Red Axanthic', 'Acid', 'Albino', 'Asphalt', 'Axanthic - GCR/MJ', 'Axanthic - TSK/Black', 'Axanthic - VPI',
+  'Bamboo', 'Banana', 'Barnhart Black Pastel', 'Blackhead', 'Black Pastel', 'Bongo', 'Butter', 'Candy/Toffee',
+  'Champagne', 'Chocolate', 'Cinnamon', 'Clown', 'Cryptic', 'Cypress', 'Dark Matter', 'Desert Ghost', 'Disco',
+  'Enchi', 'Fire', 'Genetic Stripe', 'GHI', 'Gravel', 'Hidden Gene Woma', 'Honey', 'Huffman',
+  'Hurricane/Trick/Blitz', 'Hypo', 'Lace', 'Lavender Albino', 'Leopard', 'Lesser', 'Mojave', 'Monarch', 'Monsoon',
+  'Orange Dream', 'Pastel', 'Phantom/Mystic', 'Piebald', 'Pinstripe', 'Puzzle', 'Rainbow', 'Red Stripe', 'Russo',
+  'Spark', 'Special', 'Special (Noco)', 'Specter', 'Spider', 'Spotnose', 'Sunset', 'TCR Sunset', 'Ultramel',
+  'Vanilla', 'Woma', 'Wookie', 'Yellowbelly', 'Zebra', 'Male/Female',
 ];
 
-/** 只有 Phenome 能驗（3 個） */
-export const PHENOME_ONLY: string[] = ['Stranger', 'NR Mandarin', 'Monsoon'];
+/** Phenome 能驗的全部項目（46 個基因＋性別），也就是 Phenome 全驗的內容 */
+export const PHENOME_TESTS: string[] = [
+  'Stranger', 'Male/Female', 'Albino', 'Asphalt', 'Bamboo', 'Bongo', 'Candy/Toffee', 'Champagne', 'Chocolate',
+  'Clown', 'Cryptic', 'Cypress', 'Desert Ghost', 'Disco', 'Enchi', 'Fire', 'Genetic Stripe', 'GHI', 'Gravel',
+  'Hurricane/Trick/Blitz', 'Het Red Axanthic', 'Hypo', 'Lace', 'Lavender Albino', 'Lesser', 'Mojave', 'Monarch',
+  'Monsoon', 'NR Mandarin', 'Phantom/Mystic', 'Piebald', 'Puzzle', 'Rainbow', 'Russo', 'Spark', 'Special',
+  'Specter', 'Spider', 'Spotnose', 'Sunset', 'Axanthic - TSK/Black', 'Ultramel', 'Vanilla', 'Axanthic - VPI',
+  'Wookie', 'Yellowbelly', 'Zebra',
+];
 
-const RGI_ONLY_SET = new Set(RGI_ONLY);
-const PHENOME_ONLY_SET = new Set(PHENOME_ONLY);
+const RGI_SET = new Set(RGI_TESTS);
+const PHENOME_SET = new Set(PHENOME_TESTS);
 
 /** 這個項目哪幾家能驗 */
 export function labsFor(gene: string): Lab[] {
-  if (RGI_ONLY_SET.has(gene)) return ['rgi'];
-  if (PHENOME_ONLY_SET.has(gene)) return ['phenome'];
-  return ['rgi', 'phenome'];
+  return (['rgi', 'phenome'] as const).filter(l => (l === 'rgi' ? RGI_SET : PHENOME_SET).has(gene));
 }
 
 /** Phenome 官網寫法不同的項目（本站名稱 → Phenome 名稱），向 Phenome 下單時對照用 */
@@ -149,8 +158,3 @@ export const PHENOME_NAME_ALIAS: Record<string, string> = {
   'Axanthic - VPI': 'VPI Axanthic',
   'Axanthic - TSK/Black': 'TSK Axanthic',
 };
-
-/** 全驗＝Phenome Full Panel：Phenome 能驗的全部項目（46 個基因＋性別） */
-export const PHENOME_FULL_PANEL_COVERAGE: string[] = ALL_GENE_GROUPS
-  .flatMap(g => g.genes)
-  .filter(g => !RGI_ONLY_SET.has(g));
