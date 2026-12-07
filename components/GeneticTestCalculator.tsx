@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, BadgePercent, Check, ChevronDown, Copy, Loader2, Plus, RotateCcw, Table2, Trash2, X } from 'lucide-react';
 import {
     ALL_GENE_GROUPS,
-    PHENOME_FULL_PANEL_COVERAGE,
+    PHENOME_TESTS,
+    RGI_TESTS,
     GENETIC_TEST_PRICING as P,
     LAB_NAME,
     Lab,
@@ -41,9 +42,19 @@ const num = (n: number) => Math.round(n).toLocaleString('en-US');
 
 const PLAN_NAME: Record<PlanId, string> = { single: '自選', multi: '全驗' };
 
-/** 全驗＝Phenome Full Panel */
-const FULL = new Set(PHENOME_FULL_PANEL_COVERAGE);
-const FULL_LABEL = `全驗 ${FULL.size - (FULL.has('Male/Female') ? 1 : 0)} 項＋性別`;
+/** 兩家的全驗內容（各自全部項目＋性別），兩家同價 */
+const FULL: Record<Lab, Set<string>> = { rgi: new Set(RGI_TESTS), phenome: new Set(PHENOME_TESTS) };
+/** 兩家全驗都有的項目：不管送哪家都會驗 */
+const FULL_BOTH = new Set(RGI_TESTS.filter(g => FULL.phenome.has(g)));
+const fullLabel = (route: Route) =>
+    route === 'auto' ? '全驗' : `全驗 ${LAB_NAME[route]} ${FULL[route].size - 1} 項＋性別`;
+
+/** 全驗會送哪家：勾了只有 RGI 能驗的就送 RGI，只勾了只有 Phenome 能驗的就送 Phenome，都沒有＝Auto */
+function fullRoute(genes: string[]): Route {
+    const needRgi = genes.some(g => !FULL.phenome.has(g));
+    const needPh = genes.some(g => !FULL.rgi.has(g));
+    return needRgi ? 'rgi' : needPh ? 'phenome' : 'auto';
+}
 
 /* ---------- 價格 ---------- */
 
@@ -56,14 +67,16 @@ const fullQuote = (): Quote => ({ original: P.multiPanel, discount: promoDiscoun
 /**
  * 一隻要送哪裡、各多少錢。
  * 自選：兩家都能驗＝Auto；只有一家能全包＝送那家；都包不了＝拆兩家，兩家都能驗的跟 RGI 那份一起送。
- * 全驗：Phenome 全套，全驗沒包含的（只有 RGI 能驗）另外送 RGI 加驗。
+ * 全驗：兩家都有全套、同價。沒指定只有某家能驗的就是 Auto；
+ *       兩家各有只有自己能驗的都勾了，就送 RGI 全套，另外把只有 Phenome 能驗的送 Phenome 加驗。
  */
 function linesFor(plan: PlanId, genes: string[]): Line[] {
     const line = (route: Route, gs: string[], prefix = ''): Line => ({ route, label: prefix + gs.join('、'), ...singleQuote(gs.length) });
     if (plan === 'multi') {
-        const extra = genes.filter(g => !FULL.has(g));
-        const full: Line = { route: 'phenome', label: FULL_LABEL, ...fullQuote() };
-        return extra.length ? [full, line('rgi', extra, '加驗 ')] : [full];
+        const route = fullRoute(genes);
+        const full: Line = { route, label: fullLabel(route), ...fullQuote() };
+        const extra = route === 'rgi' ? genes.filter(g => !FULL.rgi.has(g)) : [];
+        return extra.length ? [full, line('phenome', extra, '加驗 ')] : [full];
     }
     if (genes.length === 0) return [];
     const rgiOnly = genes.filter(g => !labsFor(g).includes('phenome'));
@@ -217,8 +230,9 @@ const SnakeEditor: React.FC<{
         onChange({ genes: next });
     };
 
+    const route = fullRoute(genes);
     const chipState = (g: string): ChipState => {
-        if (plan === 'multi' && FULL.has(g)) return 'selected';
+        if (plan === 'multi' && (FULL_BOTH.has(g) || (route !== 'auto' && FULL[route].has(g)))) return 'selected';
         return genes.includes(g) ? 'selected' : 'available';
     };
 
@@ -230,7 +244,7 @@ const SnakeEditor: React.FC<{
     const hint =
         plan === 'single'
             ? `${twd(singleQuote(1).total)} 起，第 2 個起每個 +${twd(P.singleAdditional - promoDiscount(1))}；勾到超過全驗價會自動換成全驗`
-            : `固定 ${twd(fullQuote().total)}，綠色都會驗；藍框的只有 RGI 能驗，可以另外勾加驗`;
+            : `固定 ${twd(fullQuote().total)}，綠色都會驗。勾藍框或紫框的項目，會改送有驗那項的那家全套`;
 
     const split = plan === 'single' && lines.length > 1;
 
@@ -295,7 +309,7 @@ const SnakeEditor: React.FC<{
                                             {only && <OnlyTag lab={only} on={state === 'selected'} />}
                                         </>
                                     );
-                                    if (plan === 'multi' && FULL.has(gene)) {
+                                    if (plan === 'multi' && FULL_BOTH.has(gene)) {
                                         return (
                                             <span key={gene} className={cls}>
                                                 {content}
@@ -323,7 +337,11 @@ const SnakeEditor: React.FC<{
                             <span>沒有一家能全部驗，要分兩家送。蛇蛻請準備大一點，我們會分成兩份寄。</span>
                         </p>
                     ) : plan === 'multi' ? (
-                        <p>全驗送 Phenome{lines.length > 1 ? '，加驗的送 RGI，蛇蛻請準備大一點' : ''}。</p>
+                        <p>
+                            {route === 'auto'
+                                ? '全驗：Auto，由本舍送較快的那家全套。'
+                                : `全驗送 ${LAB_NAME[route as Lab]}${lines.length > 1 ? '，加驗的送 Phenome，蛇蛻請準備大一點' : ''}。`}
+                        </p>
                     ) : lines[0].route === 'auto' ? (
                         <p>兩家都能驗：Auto，由本舍送較快的那家。</p>
                     ) : (
