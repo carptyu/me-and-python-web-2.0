@@ -16,7 +16,8 @@ import {
 
 /* ---------- 基本資料 ---------- */
 
-type PlanId = 'single' | 'multi';
+/** 自選、全驗 RGI、全驗 Phenome */
+type PlanId = 'single' | Lab;
 /** 兩家都能驗＝auto，由本舍送較快的那家 */
 type Route = Lab | 'auto';
 
@@ -28,7 +29,7 @@ type Snake = {
     note: string;
     known: string;
     plan: PlanId;
-    /** 自選勾的基因；全驗時只用來記「全驗沒包含、要另外加驗」的那幾個 */
+    /** 自選勾的基因；全驗時只用來記「這家全驗沒包含、要送另一家加驗」的那幾個 */
     genes: string[];
     /** 勾到超過全驗價、被自動換成全驗 */
     autoSwitched?: boolean;
@@ -40,21 +41,14 @@ type Line = Quote & { route: Route; label: string };
 const twd = (n: number) => `NT$${Math.round(n).toLocaleString('en-US')}`;
 const num = (n: number) => Math.round(n).toLocaleString('en-US');
 
-const PLAN_NAME: Record<PlanId, string> = { single: '自選', multi: '全驗' };
+const PLANS: PlanId[] = ['single', 'rgi', 'phenome'];
+const PLAN_NAME: Record<PlanId, string> = { single: '自選', rgi: '全驗RGI', phenome: '全驗Phenome' };
+const isFull = (plan: PlanId): plan is Lab => plan !== 'single';
+const otherLab = (lab: Lab): Lab => (lab === 'rgi' ? 'phenome' : 'rgi');
 
 /** 兩家的全驗內容（各自全部項目＋性別），兩家同價 */
 const FULL: Record<Lab, Set<string>> = { rgi: new Set(RGI_TESTS), phenome: new Set(PHENOME_TESTS) };
-/** 兩家全驗都有的項目：不管送哪家都會驗 */
-const FULL_BOTH = new Set(RGI_TESTS.filter(g => FULL.phenome.has(g)));
-const fullLabel = (route: Route) =>
-    route === 'auto' ? '全驗' : `全驗 ${LAB_NAME[route]} ${FULL[route].size - 1} 項＋性別`;
-
-/** 全驗會送哪家：勾了只有 RGI 能驗的就送 RGI，只勾了只有 Phenome 能驗的就送 Phenome，都沒有＝Auto */
-function fullRoute(genes: string[]): Route {
-    const needRgi = genes.some(g => !FULL.phenome.has(g));
-    const needPh = genes.some(g => !FULL.rgi.has(g));
-    return needRgi ? 'rgi' : needPh ? 'phenome' : 'auto';
-}
+const fullLabel = (lab: Lab) => `全驗 ${LAB_NAME[lab]} ${FULL[lab].size - 1} 項＋性別`;
 
 /* ---------- 價格 ---------- */
 
@@ -67,16 +61,15 @@ const fullQuote = (): Quote => ({ original: P.multiPanel, discount: promoDiscoun
 /**
  * 一隻要送哪裡、各多少錢。
  * 自選：兩家都能驗＝Auto；只有一家能全包＝送那家；都包不了＝拆兩家，兩家都能驗的跟 RGI 那份一起送。
- * 全驗：兩家都有全套、同價。沒指定只有某家能驗的就是 Auto；
- *       兩家各有只有自己能驗的都勾了，就送 RGI 全套，另外把只有 Phenome 能驗的送 Phenome 加驗。
+ * 全驗RGI／全驗Phenome：客人指定的那家全套（兩家同價）；
+ *       另外勾了這家沒有、只有另一家能驗的，送另一家加驗。
  */
 function linesFor(plan: PlanId, genes: string[]): Line[] {
     const line = (route: Route, gs: string[], prefix = ''): Line => ({ route, label: prefix + gs.join('、'), ...singleQuote(gs.length) });
-    if (plan === 'multi') {
-        const route = fullRoute(genes);
-        const full: Line = { route, label: fullLabel(route), ...fullQuote() };
-        const extra = route === 'rgi' ? genes.filter(g => !FULL.rgi.has(g)) : [];
-        return extra.length ? [full, line('phenome', extra, '加驗 ')] : [full];
+    if (isFull(plan)) {
+        const full: Line = { route: plan, label: fullLabel(plan), ...fullQuote() };
+        const extra = genes.filter(g => !FULL[plan].has(g));
+        return extra.length ? [full, line(otherLab(plan), extra, '加驗 ')] : [full];
     }
     if (genes.length === 0) return [];
     const rgiOnly = genes.filter(g => !labsFor(g).includes('phenome'));
@@ -88,6 +81,9 @@ function linesFor(plan: PlanId, genes: string[]): Line[] {
 }
 
 const sumOf = (lines: Line[]) => lines.reduce((t, l) => t + l.total, 0);
+
+/** 自動換全驗時挑哪家：加驗後總價較低的那家；一樣就挑項目多的 RGI */
+const bestFull = (genes: string[]): Lab => (sumOf(linesFor('phenome', genes)) < sumOf(linesFor('rgi', genes)) ? 'phenome' : 'rgi');
 
 /* ---------- 送件編號：按產生送件表時向伺服器取號（/api/gene-test-id），全站不重複 ---------- */
 
@@ -130,15 +126,19 @@ function loadSnakes(): Snake[] {
         const raw = localStorage.getItem(STORAGE_KEY);
         const parsed = raw ? JSON.parse(raw) : null;
         if (Array.isArray(parsed) && parsed.length > 0 && parsed.every(s => typeof s?.id === 'string')) {
-            // 舊版有隱性全套、迷你套組，已經拿掉，一律退回自選
-            return parsed.map(s => ({
+            // 舊版有隱性全套、迷你套組，已經拿掉，一律退回自選；舊版「全驗」換成較划算的那家全驗
+            return parsed.map(s => {
+                const genes: string[] = Array.isArray(s.genes) ? s.genes.filter((g: unknown) => typeof g === 'string' && ALL_GENES.has(g)) : [];
+                const plan: PlanId = s.plan === 'rgi' || s.plan === 'phenome' ? s.plan : s.plan === 'multi' ? bestFull(genes) : 'single';
+                return {
                 id: s.id,
                 code: typeof s.code === 'string' && CODE_PATTERN.test(s.code) ? s.code : undefined,
                 note: s.note ?? '',
                 known: s.known ?? '',
-                plan: s.plan === 'multi' ? 'multi' : 'single',
-                genes: Array.isArray(s.genes) ? s.genes.filter((g: unknown) => typeof g === 'string' && ALL_GENES.has(g)) : [],
-            }));
+                plan,
+                genes,
+                };
+            });
         }
     } catch {
         /* 讀不到就從頭開始 */
@@ -223,16 +223,16 @@ const SnakeEditor: React.FC<{
     /** 勾完如果全驗不比較貴，就自動換成全驗 */
     const toggleGene = (g: string) => {
         const next = genes.includes(g) ? genes.filter(x => x !== g) : [...genes, g];
-        if (plan === 'single' && next.length > genes.length && sumOf(linesFor('multi', next)) <= sumOf(linesFor('single', next))) {
-            onChange({ genes: next, plan: 'multi', autoSwitched: true });
+        const best = bestFull(next);
+        if (plan === 'single' && next.length > genes.length && sumOf(linesFor(best, next)) <= sumOf(linesFor('single', next))) {
+            onChange({ genes: next, plan: best, autoSwitched: true });
             return;
         }
         onChange({ genes: next });
     };
 
-    const route = fullRoute(genes);
     const chipState = (g: string): ChipState => {
-        if (plan === 'multi' && (FULL_BOTH.has(g) || (route !== 'auto' && FULL[route].has(g)))) return 'selected';
+        if (isFull(plan) && FULL[plan].has(g)) return 'selected';
         return genes.includes(g) ? 'selected' : 'available';
     };
 
@@ -244,7 +244,7 @@ const SnakeEditor: React.FC<{
     const hint =
         plan === 'single'
             ? `${twd(singleQuote(1).total)} 起，第 2 個起每個 +${twd(P.singleAdditional - promoDiscount(1))}；勾到超過全驗價會自動換成全驗`
-            : `固定 ${twd(fullQuote().total)}，綠色都會驗。勾藍框或紫框的項目，會改送有驗那項的那家全套`;
+            : `${LAB_NAME[plan]} 全套固定 ${twd(fullQuote().total)}，綠色都會驗。${LAB_NAME[otherLab(plan)]} 才有的項目可以另外勾，送 ${LAB_NAME[otherLab(plan)]} 加驗`;
 
     const split = plan === 'single' && lines.length > 1;
 
@@ -257,22 +257,22 @@ const SnakeEditor: React.FC<{
 
             {/* 方案 */}
             <div className="flex bg-concrete-200/60 rounded-lg p-1 gap-1" role="tablist">
-                {(Object.keys(PLAN_NAME) as PlanId[]).map(id => (
+                {PLANS.map(id => (
                     <button
                         key={id}
                         role="tab"
                         aria-selected={plan === id}
                         onClick={() => onChange({ plan: id, autoSwitched: false })}
-                        className={`flex-1 text-[13px] py-2 rounded-md transition-colors ${plan === id ? 'bg-white text-concrete-900 font-bold shadow-sm' : 'text-zinc-600'}`}
+                        className={`flex-auto px-2 text-[13px] py-2 rounded-md transition-colors whitespace-nowrap ${plan === id ? 'bg-white text-concrete-900 font-bold shadow-sm' : 'text-zinc-600'}`}
                     >
-                        {id === 'multi' ? `全驗 ${twd(fullQuote().total)}` : PLAN_NAME[id]}
+                        {PLAN_NAME[id]}
                     </button>
                 ))}
             </div>
 
-            {snake.autoSwitched && plan === 'multi' ? (
+            {snake.autoSwitched && isFull(plan) ? (
                 <div className="flex items-center gap-3 rounded-lg border border-urban-green/25 bg-urban-green/10 px-3 py-2.5">
-                    <p className="text-[13px] text-concrete-900 flex-1">勾的金額已達全驗價，自動換成全驗，多驗不加錢。</p>
+                    <p className="text-[13px] text-concrete-900 flex-1">勾的金額已達全驗價，自動換成{PLAN_NAME[plan]}，多驗不加錢。</p>
                     <button
                         onClick={() => onChange({ plan: 'single', autoSwitched: false })}
                         className="flex items-center gap-1 text-xs text-concrete-900 underline whitespace-nowrap"
@@ -309,7 +309,7 @@ const SnakeEditor: React.FC<{
                                             {only && <OnlyTag lab={only} on={state === 'selected'} />}
                                         </>
                                     );
-                                    if (plan === 'multi' && FULL_BOTH.has(gene)) {
+                                    if (isFull(plan) && FULL[plan].has(gene)) {
                                         return (
                                             <span key={gene} className={cls}>
                                                 {content}
@@ -336,11 +336,9 @@ const SnakeEditor: React.FC<{
                             <AlertTriangle size={15} className="flex-shrink-0 mt-0.5" />
                             <span>沒有一家能全部驗，要分兩家送。蛇蛻請準備大一點，我們會分成兩份寄。</span>
                         </p>
-                    ) : plan === 'multi' ? (
+                    ) : isFull(plan) ? (
                         <p>
-                            {route === 'auto'
-                                ? '全驗：Auto，由本舍送較快的那家全套。'
-                                : `全驗送 ${LAB_NAME[route as Lab]}${lines.length > 1 ? '，加驗的送 Phenome，蛇蛻請準備大一點' : ''}。`}
+                            {`全驗送 ${LAB_NAME[plan]}${lines.length > 1 ? `，加驗的送 ${LAB_NAME[otherLab(plan)]}，蛇蛻請準備大一點` : ''}。`}
                         </p>
                     ) : lines[0].route === 'auto' ? (
                         <p>兩家都能驗：Auto，由本舍送較快的那家。</p>
