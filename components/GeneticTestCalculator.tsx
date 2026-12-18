@@ -111,6 +111,17 @@ async function fetchCodes(count: number): Promise<string[] | null> {
     }
 }
 
+/** 台北時間今天的 YYMMDD，跟伺服器發號用的日期一致 */
+const todayStamp = () => {
+    const t = new Date(Date.now() + 8 * 3600 * 1000);
+    const p = (n: number) => String(n).padStart(2, '0');
+    return `${String(t.getUTCFullYear()).slice(2)}${p(t.getUTCMonth() + 1)}${p(t.getUTCDate())}`;
+};
+
+/** 編號只在發號當天有效：留在手機裡的舊卡片隔天再送，要重新取號，不然會跟之前送過的撞號 */
+const freshCode = (code: unknown): string | undefined =>
+    typeof code === 'string' && CODE_PATTERN.test(code) && code.startsWith(`${todayStamp()}-`) ? code : undefined;
+
 const PENDING = '待編號';
 const codeOf = (s: Snake) => s.code ?? PENDING;
 
@@ -132,7 +143,7 @@ function loadSnakes(): Snake[] {
                 const plan: PlanId = s.plan === 'rgi' || s.plan === 'phenome' ? s.plan : s.plan === 'multi' ? bestFull(genes) : 'single';
                 return {
                 id: s.id,
-                code: typeof s.code === 'string' && CODE_PATTERN.test(s.code) ? s.code : undefined,
+                code: freshCode(s.code),
                 note: s.note ?? '',
                 known: s.known ?? '',
                 plan,
@@ -527,15 +538,14 @@ const GeneticTestCalculator: React.FC = () => {
             nameRef.current?.focus({ preventScroll: true });
             return;
         }
-        const need = filled.filter(r => !r.snake.code).map(r => r.snake.id);
+        // 沒編號的、或編號不是今天發的（頁面開著過了半夜），都重新取號
+        const need = filled.filter(r => !freshCode(r.snake.code)).map(r => r.snake.id);
         if (need.length > 0) {
             setBusy(true);
             const codes = await fetchCodes(need.length);
             setBusy(false);
-            if (codes) {
-                const byId = new Map(need.map((id, i) => [id, codes[i]]));
-                setSnakes(list => list.map(s => (byId.has(s.id) ? { ...s, code: byId.get(s.id) } : s)));
-            }
+            const byId = new Map(need.map((id, i) => [id, codes?.[i]]));
+            setSnakes(list => list.map(s => (byId.has(s.id) ? { ...s, code: byId.get(s.id) } : s)));
         }
         setSheet(true);
     };
