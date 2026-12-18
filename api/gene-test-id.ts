@@ -20,9 +20,9 @@ export const config = { runtime: 'edge' };
 
 /** 一次最多取幾個號 */
 const MAX_COUNT = 20;
-/** 同一來源每小時最多取號幾次 */
-const MAX_REQUESTS_PER_HOUR = 20;
-/** 同一來源每小時最多拿幾個號 */
+/** 同一來源每小時最多按幾次產生送件表（重按會回原號，所以放寬一點） */
+const MAX_REQUESTS_PER_HOUR = 60;
+/** 同一來源每小時最多拿幾個「新」號 */
 const MAX_IDS_PER_HOUR = 60;
 /** 全站一天最多發幾個號，超過就停（防止被灌爆） */
 const MAX_IDS_PER_DAY = 999;
@@ -110,27 +110,37 @@ const FINGERPRINT = /^[0-9a-f]{64}$/;
 
 /**
  * 一次原子地處理所有指紋：已經有號的照舊回傳，沒有的才從當天計數器往後拿。
- * KEYS = 每張卡的 gt:fp:… ；ARGV[1] = 當天計數器，ARGV[2] = 每日上限。
- * 超過上限就不發號，回 0。
+ * KEYS = 每張卡的 gt:fp:… ；ARGV = 當天計數器、每日上限、這個來源這小時的新號計數、每小時新號上限。
+ * 只有「新發的號」算進限流，同一張卡重按不會用掉額度。
+ * 回傳每張卡的號碼；{'-1'}＝這小時拿太多新號，{'0'}＝今天的號發完了（都不會發出任何號）。
  */
 const ASSIGN_SCRIPT = `
-local out = {}
+local vals = {}
+local missing = 0
 for i, k in ipairs(KEYS) do
   local v = redis.call('GET', k)
-  if not v then
-    local n = redis.call('INCR', ARGV[1])
-    if n > tonumber(ARGV[2]) then
-      redis.call('DECR', ARGV[1])
-      v = '0'
-    else
-      v = tostring(n)
-      redis.call('SET', k, v, 'EX', 172800)
-    end
+  if v then vals[i] = v else vals[i] = false; missing = missing + 1 end
+end
+if missing == 0 then return vals end
+local used = redis.call('INCRBY', ARGV[3], missing)
+redis.call('EXPIRE', ARGV[3], 3600)
+if used > tonumber(ARGV[4]) then
+  redis.call('DECRBY', ARGV[3], missing)
+  return {'-1'}
+end
+local cur = tonumber(redis.call('GET', ARGV[1]) or '0')
+if cur + missing > tonumber(ARGV[2]) then
+  redis.call('DECRBY', ARGV[3], missing)
+  return {'0'}
+end
+for i, k in ipairs(KEYS) do
+  if not vals[i] then
+    vals[i] = tostring(redis.call('INCR', ARGV[1]))
+    redis.call('SET', k, vals[i], 'EX', 172800)
   end
-  out[i] = v
 end
 redis.call('EXPIRE', ARGV[1], 259200)
-return out`;
+return vals`;
 
 /** Upstash REST 的 pipeline：一次送多個指令，依序執行 */
 async function redis(env: Required<Pick<Env, 'url' | 'token'>>, commands: (string | number)[][]): Promise<unknown[]> {
@@ -192,22 +202,21 @@ export default async function handler(req: Request): Promise<Response> {
         const who = await sourceKey(req, env.salt);
         const reqKey = `gt:rl:${who}:${hour}:n`;
         const idsKey = `gt:rl:${who}:${hour}:ids`;
-        const [requests, , ids] = (await redis(store, [
+        const [requests] = (await redis(store, [
             ['INCR', reqKey],
             ['EXPIRE', reqKey, 3600],
-            ['INCRBY', idsKey, count],
-            ['EXPIRE', idsKey, 3600],
         ])).map(Number);
-        if (requests > MAX_REQUESTS_PER_HOUR || ids > MAX_IDS_PER_HOUR) {
-            return json(429, { error: 'rate_limited' }, { ...cors, 'retry-after': '3600' });
-        }
+        if (requests > MAX_REQUESTS_PER_HOUR) return json(429, { error: 'rate_limited' }, { ...cors, 'retry-after': '3600' });
 
         // 用腳本原子處理：同時有人取號也不會拿到同一個號；同一張卡同一天重送拿回原本的號
         const fpKeys = await Promise.all(cards.map(async c => `gt:fp:${day}:${await saltedHash(env.salt!, c, 16)}`));
-        const [out] = await redis(store, [['EVAL', ASSIGN_SCRIPT, fpKeys.length, ...fpKeys, `gt:id:${day}`, MAX_IDS_PER_DAY]]);
+        const [out] = await redis(store, [
+            ['EVAL', ASSIGN_SCRIPT, fpKeys.length, ...fpKeys, `gt:id:${day}`, MAX_IDS_PER_DAY, idsKey, MAX_IDS_PER_HOUR],
+        ]);
         const nums = Array.isArray(out) ? out.map(Number) : [];
-        if (nums.length !== count || nums.some(n => !Number.isInteger(n) || n < 0)) return json(502, { error: 'upstream' }, cors);
-        if (nums.some(n => n === 0)) return json(503, { error: 'daily_limit' }, cors);
+        if (nums.length === 1 && nums[0] === -1) return json(429, { error: 'rate_limited' }, { ...cors, 'retry-after': '3600' });
+        if (nums.length === 1 && nums[0] === 0) return json(503, { error: 'daily_limit' }, cors);
+        if (nums.length !== count || nums.some(n => !Number.isInteger(n) || n < 1)) return json(502, { error: 'upstream' }, cors);
 
         const result = nums.map(n => `${day}-${String(n).padStart(2, '0')}`);
         return json(200, { day, ids: result }, cors);

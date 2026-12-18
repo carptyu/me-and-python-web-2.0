@@ -28,6 +28,8 @@ type Snake = {
     code?: string;
     /** 拿到編號時這張卡的內容；內容改過就不再沿用這個編號 */
     codeSig?: string;
+    /** 拿到編號後每改一次就 +1：改回原本內容也不會拿回舊號（可能已經是另一隻蛇了） */
+    rev?: number;
     note: string;
     known: string;
     plan: PlanId;
@@ -96,7 +98,7 @@ const newSnake = (): Snake => ({ id: localKey(), note: '', known: '', plan: 'sin
 const CODE_PATTERN = /^\d{6}-\d{2,3}$/;
 
 /** 卡片內容簽章：客人名稱＋備註＋已知＋方案＋基因。只要有一項改了，就是另一隻蛇、要另一個編號 */
-const sigOf = (s: Snake, name: string) => JSON.stringify([name.trim(), s.note.trim(), s.known.trim(), s.plan, [...s.genes].sort()]);
+const sigOf = (s: Snake, name: string) => JSON.stringify([s.rev ?? 0, name.trim(), s.note.trim(), s.known.trim(), s.plan, [...s.genes].sort()]);
 
 /** 送給伺服器的指紋：卡片代號＋內容簽章做 SHA-256，伺服器看不到內容 */
 async function fingerprint(s: Snake, name: string): Promise<string> {
@@ -159,6 +161,7 @@ function loadSnakes(): Snake[] {
                 id: s.id,
                 code: typeof s.code === 'string' && CODE_PATTERN.test(s.code) ? s.code : undefined,
                 codeSig: typeof s.codeSig === 'string' ? s.codeSig : undefined,
+                rev: Number.isInteger(s.rev) && s.rev >= 0 ? s.rev : 0,
                 note: s.note ?? '',
                 known: s.known ?? '',
                 plan,
@@ -509,7 +512,8 @@ const GeneticTestCalculator: React.FC = () => {
     const [snakes, setSnakes] = useState<Snake[]>(loadSnakes);
     const [openId, setOpenId] = useState<string | null>(() => snakes[0]?.id ?? null);
     /** 送件表：伺服器日期＋這次拿到的編號（卡片代號 → 編號）；null＝沒開 */
-    const [sheet, setSheet] = useState<{ day?: string; codes: Map<string, string> } | null>(null);
+    /** 送件表：按下去那一刻的內容＋伺服器日期＋編號；取號中又改了卡片也不會混進來。null＝沒開 */
+    const [sheet, setSheet] = useState<{ day?: string; name: string; rows: Row[]; total: number; discount: number } | null>(null);
     const [name, setName] = useState(loadName);
     const [nameError, setNameError] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -533,7 +537,15 @@ const GeneticTestCalculator: React.FC = () => {
         }
     }, [snakes]);
 
-    const update = (id: string, patch: Partial<Snake>) => setSnakes(list => list.map(s => (s.id === id ? { ...s, ...patch } : s)));
+    /** 改卡片：已經拿過號的卡一改就作廢舊號，下次送件拿新號 */
+    const update = (id: string, patch: Partial<Snake>) =>
+        setSnakes(list =>
+            list.map(s => {
+                if (s.id !== id) return s;
+                const next = { ...s, ...patch };
+                return s.code ? { ...next, code: undefined, codeSig: undefined, rev: (s.rev ?? 0) + 1 } : next;
+            }),
+        );
     const add = () => {
         const s = newSnake();
         setSnakes([...snakes, s]);
@@ -563,17 +575,29 @@ const GeneticTestCalculator: React.FC = () => {
         setBusy(true);
         try {
             // 每次都把所有卡片送去伺服器：內容沒改、同一天 → 拿回原本的號；改過或隔天 → 新號
-            const cards = filled.map(r => r.snake);
-            const fps = await Promise.all(cards.map(c => fingerprint(c, name)));
+            const snapshot = filled;
+            const sentName = name;
+            const cards = snapshot.map(r => r.snake);
+            const fps = await Promise.all(cards.map(c => fingerprint(c, sentName)));
             const got = await fetchCodes(fps);
             const codes = new Map<string, string>();
             if (got) cards.forEach((c, i) => codes.set(c.id, got.ids[i]));
-            const sigs = new Map(cards.map(c => [c.id, sigOf(c, name)]));
-            // 取不到號時把舊號清掉，避免卡片上留著不是這次的號
+            const sigs = new Map(cards.map(c => [c.id, sigOf(c, sentName)]));
+            // 只把號碼存回「取號期間沒被改過」的卡；取不到號就清掉舊號
             setSnakes(list =>
-                list.map(s => (sigs.has(s.id) ? { ...s, code: codes.get(s.id), codeSig: codes.has(s.id) ? sigs.get(s.id) : undefined } : s)),
+                list.map(s =>
+                    sigs.has(s.id) && sigOf(s, sentName) === sigs.get(s.id)
+                        ? { ...s, code: codes.get(s.id), codeSig: codes.has(s.id) ? sigs.get(s.id) : undefined }
+                        : s,
+                ),
             );
-            setSheet({ day: got?.day, codes });
+            setSheet({
+                day: got?.day,
+                name: sentName,
+                rows: snapshot.map(r => ({ ...r, code: codes.get(r.snake.id) })),
+                total,
+                discount,
+            });
         } finally {
             inFlight.current = false;
             setBusy(false);
@@ -705,10 +729,10 @@ const GeneticTestCalculator: React.FC = () => {
 
             {sheet && (
                 <SummarySheet
-                    name={name}
-                    rows={filled.map(r => ({ ...r, code: sheet.codes.get(r.snake.id) }))}
-                    total={total}
-                    discount={discount}
+                    name={sheet.name}
+                    rows={sheet.rows}
+                    total={sheet.total}
+                    discount={sheet.discount}
                     day={sheet.day}
                     onClose={() => setSheet(null)}
                 />
