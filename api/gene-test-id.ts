@@ -1,10 +1,15 @@
 /**
- * 基因檢測送件編號：POST /api/gene-test-id  body: {"count": 3}
- * 回傳 {"ids": ["261206-01", "261206-02", "261206-03"]}，全站同一天不會重複。
+ * 基因檢測送件編號：POST /api/gene-test-id  body: {"cards": ["<64 碼 hex>", ...]}
+ * 回傳 {"day": "261218", "ids": ["261218-01", "261218-02"]}
  *
- * 只存計數，不存任何客人資料（名字、基因、金額都不會送到這裡）：
- *   gt:id:YYMMDD        當天已發出幾個編號（3 天後自動過期）
- *   gt:rl:<雜湊>:<小時>  同一個來源這小時取了幾次號，用來限流（1 小時後自動過期）
+ * 每張卡片送一個「指紋」：前端把（卡片代號、客人名稱、備註、已知、方案、基因）做 SHA-256。
+ * 同一天、同一個指紋 → 回同一個編號（重按、重開頁面都不會換號，也不會多用掉號碼）；
+ * 內容改了、或隔天再送 → 指紋對不到 → 發新號。編號一律由伺服器決定，前端不能沿用舊號。
+ *
+ * 只存計數與雜湊，不存任何客人資料：
+ *   gt:id:YYMMDD             當天已發出幾個編號（3 天後自動過期）
+ *   gt:fp:YYMMDD:<雜湊>       指紋（再加鹽雜湊一次）→ 編號，2 天後自動過期
+ *   gt:rl:<雜湊>:<小時>       同一個來源這小時取了幾次號，用來限流（1 小時後自動過期）
  *     來源 IP 先加鹽做 SHA-256 再取前 16 碼，不存原始 IP。
  *
  * 資料存在 Upstash Redis（Vercel → Storage → Upstash Redis 連到這個專案即可，環境變數會自動帶入）。
@@ -91,14 +96,44 @@ export function taipeiStamp(now: Date): { day: string; hour: string } {
     return { day, hour: `${day}${p(t.getUTCHours())}` };
 }
 
-async function sourceKey(req: Request, salt: string): Promise<string> {
-    const ip = (req.headers.get('x-real-ip') || req.headers.get('x-forwarded-for')?.split(',')[0] || 'unknown').trim().slice(0, 64);
-    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${salt}|${ip}`));
-    return Array.from(new Uint8Array(digest).slice(0, 8), b => b.toString(16).padStart(2, '0')).join('');
+async function saltedHash(salt: string, value: string, bytes: number): Promise<string> {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${salt}|${value}`));
+    return Array.from(new Uint8Array(digest).slice(0, bytes), b => b.toString(16).padStart(2, '0')).join('');
 }
 
+function sourceKey(req: Request, salt: string): Promise<string> {
+    const ip = (req.headers.get('x-real-ip') || req.headers.get('x-forwarded-for')?.split(',')[0] || 'unknown').trim().slice(0, 64);
+    return saltedHash(salt, ip, 8);
+}
+
+const FINGERPRINT = /^[0-9a-f]{64}$/;
+
+/**
+ * 一次原子地處理所有指紋：已經有號的照舊回傳，沒有的才從當天計數器往後拿。
+ * KEYS = 每張卡的 gt:fp:… ；ARGV[1] = 當天計數器，ARGV[2] = 每日上限。
+ * 超過上限就不發號，回 0。
+ */
+const ASSIGN_SCRIPT = `
+local out = {}
+for i, k in ipairs(KEYS) do
+  local v = redis.call('GET', k)
+  if not v then
+    local n = redis.call('INCR', ARGV[1])
+    if n > tonumber(ARGV[2]) then
+      redis.call('DECR', ARGV[1])
+      v = '0'
+    else
+      v = tostring(n)
+      redis.call('SET', k, v, 'EX', 172800)
+    end
+  end
+  out[i] = v
+end
+redis.call('EXPIRE', ARGV[1], 259200)
+return out`;
+
 /** Upstash REST 的 pipeline：一次送多個指令，依序執行 */
-async function redis(env: Required<Pick<Env, 'url' | 'token'>>, commands: (string | number)[][]): Promise<number[]> {
+async function redis(env: Required<Pick<Env, 'url' | 'token'>>, commands: (string | number)[][]): Promise<unknown[]> {
     const res = await fetch(`${env.url.replace(/\/$/, '')}/pipeline`, {
         method: 'POST',
         headers: { authorization: `Bearer ${env.token}`, 'content-type': 'application/json' },
@@ -108,7 +143,7 @@ async function redis(env: Required<Pick<Env, 'url' | 'token'>>, commands: (strin
     const out = (await res.json()) as { result?: unknown; error?: string }[];
     return out.map(r => {
         if (r.error) throw new Error('redis command failed');
-        return Number(r.result);
+        return r.result;
     });
 }
 
@@ -127,18 +162,26 @@ export default async function handler(req: Request): Promise<Response> {
     if (!cors['access-control-allow-origin']) return json(403, { error: 'forbidden' });
     if (!(req.headers.get('content-type') || '').toLowerCase().startsWith('application/json')) return json(415, { error: 'unsupported_media_type' }, cors);
 
-    // 只收很小的 JSON：{"count": 1–20}，其他欄位一律不收
+    // 只收很小的 JSON：{"cards": [1–20 個 64 碼 hex 指紋]}，其他欄位一律不收
     const raw = await req.text();
-    if (raw.length > 64) return json(413, { error: 'too_large' }, cors);
-    let count: unknown;
+    if (raw.length > 1600) return json(413, { error: 'too_large' }, cors);
+    let cards: string[];
     try {
         const body = JSON.parse(raw);
-        if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => k !== 'count')) throw new Error();
-        count = body.count;
+        if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => k !== 'cards')) throw new Error();
+        cards = body.cards;
     } catch {
         return json(400, { error: 'bad_request' }, cors);
     }
-    if (typeof count !== 'number' || !Number.isInteger(count) || count < 1 || count > MAX_COUNT) return json(400, { error: 'bad_count' }, cors);
+    if (
+        !Array.isArray(cards) ||
+        cards.length < 1 ||
+        cards.length > MAX_COUNT ||
+        !cards.every(c => typeof c === 'string' && FINGERPRINT.test(c)) ||
+        new Set(cards).size !== cards.length
+    )
+        return json(400, { error: 'bad_cards' }, cors);
+    const count = cards.length;
 
     const env = readEnv();
     if (!env.url || !env.token || !env.salt) return json(503, { error: 'not_configured' }, cors);
@@ -149,27 +192,25 @@ export default async function handler(req: Request): Promise<Response> {
         const who = await sourceKey(req, env.salt);
         const reqKey = `gt:rl:${who}:${hour}:n`;
         const idsKey = `gt:rl:${who}:${hour}:ids`;
-        const [requests, , ids] = await redis(store, [
+        const [requests, , ids] = (await redis(store, [
             ['INCR', reqKey],
             ['EXPIRE', reqKey, 3600],
             ['INCRBY', idsKey, count],
             ['EXPIRE', idsKey, 3600],
-        ]);
+        ])).map(Number);
         if (requests > MAX_REQUESTS_PER_HOUR || ids > MAX_IDS_PER_HOUR) {
             return json(429, { error: 'rate_limited' }, { ...cors, 'retry-after': '3600' });
         }
 
-        // INCRBY 是原子操作：同時有人取號也不會拿到同一段
-        const dayKey = `gt:id:${day}`;
-        const [last] = await redis(store, [
-            ['INCRBY', dayKey, count],
-            ['EXPIRE', dayKey, 3 * 86400],
-        ]);
-        if (!Number.isInteger(last) || last > MAX_IDS_PER_DAY) return json(503, { error: 'daily_limit' }, cors);
+        // 用腳本原子處理：同時有人取號也不會拿到同一個號；同一張卡同一天重送拿回原本的號
+        const fpKeys = await Promise.all(cards.map(async c => `gt:fp:${day}:${await saltedHash(env.salt!, c, 16)}`));
+        const [out] = await redis(store, [['EVAL', ASSIGN_SCRIPT, fpKeys.length, ...fpKeys, `gt:id:${day}`, MAX_IDS_PER_DAY]]);
+        const nums = Array.isArray(out) ? out.map(Number) : [];
+        if (nums.length !== count || nums.some(n => !Number.isInteger(n) || n < 0)) return json(502, { error: 'upstream' }, cors);
+        if (nums.some(n => n === 0)) return json(503, { error: 'daily_limit' }, cors);
 
-        const first = last - count + 1;
-        const result = Array.from({ length: count }, (_, i) => `${day}-${String(first + i).padStart(2, '0')}`);
-        return json(200, { ids: result }, cors);
+        const result = nums.map(n => `${day}-${String(n).padStart(2, '0')}`);
+        return json(200, { day, ids: result }, cors);
     } catch {
         return json(502, { error: 'upstream' }, cors);
     }

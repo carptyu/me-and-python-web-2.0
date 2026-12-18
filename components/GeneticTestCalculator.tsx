@@ -24,8 +24,10 @@ type Route = Lab | 'auto';
 type Snake = {
     /** 只在這台裝置用來分辨卡片 */
     id: string;
-    /** 送件編號（YYMMDD-NN），按產生送件表時才向伺服器取，全站不重複 */
+    /** 送件編號（YYMMDD-NN），按產生送件表時由伺服器發，全站不重複 */
     code?: string;
+    /** 拿到編號時這張卡的內容；內容改過就不再沿用這個編號 */
+    codeSig?: string;
     note: string;
     known: string;
     plan: PlanId;
@@ -93,37 +95,49 @@ const newSnake = (): Snake => ({ id: localKey(), note: '', known: '', plan: 'sin
 
 const CODE_PATTERN = /^\d{6}-\d{2,3}$/;
 
-/** 取 count 個號；失敗回 null，前端改用「待編號」 */
-async function fetchCodes(count: number): Promise<string[] | null> {
+/** 卡片內容簽章：客人名稱＋備註＋已知＋方案＋基因。只要有一項改了，就是另一隻蛇、要另一個編號 */
+const sigOf = (s: Snake, name: string) => JSON.stringify([name.trim(), s.note.trim(), s.known.trim(), s.plan, [...s.genes].sort()]);
+
+/** 送給伺服器的指紋：卡片代號＋內容簽章做 SHA-256，伺服器看不到內容 */
+async function fingerprint(s: Snake, name: string): Promise<string> {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${s.id}|${sigOf(s, name)}`));
+    return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * 向伺服器取號：每張卡送一個指紋。同一天同一張卡內容沒改 → 伺服器回原本的號；
+ * 內容改了或隔天 → 發新號。日期以伺服器（台北時間）為準，不看手機時鐘。失敗回 null，改用「待編號」。
+ */
+async function fetchCodes(cards: string[]): Promise<{ day: string; ids: string[] } | null> {
     try {
         const res = await fetch('/api/gene-test-id', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ count }),
+            body: JSON.stringify({ cards }),
         });
         if (!res.ok) return null;
         const data = await res.json();
         const ids: unknown = data?.ids;
-        if (!Array.isArray(ids) || ids.length !== count || !ids.every(i => typeof i === 'string' && CODE_PATTERN.test(i))) return null;
-        return ids as string[];
+        const day: unknown = data?.day;
+        if (typeof day !== 'string' || !/^\d{6}$/.test(day)) return null;
+        if (!Array.isArray(ids) || ids.length !== cards.length || !ids.every(i => typeof i === 'string' && CODE_PATTERN.test(i) && i.startsWith(`${day}-`)))
+            return null;
+        return { day, ids: ids as string[] };
     } catch {
         return null;
     }
 }
 
-/** 台北時間今天的 YYMMDD，跟伺服器發號用的日期一致 */
-const todayStamp = () => {
-    const t = new Date(Date.now() + 8 * 3600 * 1000);
-    const p = (n: number) => String(n).padStart(2, '0');
-    return `${String(t.getUTCFullYear()).slice(2)}${p(t.getUTCMonth() + 1)}${p(t.getUTCDate())}`;
+/** 台北時間今天的 YYMMDD（只用來決定卡片標題要不要顯示編號，送件表一律以伺服器為準） */
+const taipeiToday = () => {
+    const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: '2-digit', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+    const get = (t: string) => parts.find(p => p.type === t)?.value ?? '';
+    return `${get('year')}${get('month')}${get('day')}`;
 };
 
-/** 編號只在發號當天有效：留在手機裡的舊卡片隔天再送，要重新取號，不然會跟之前送過的撞號 */
-const freshCode = (code: unknown): string | undefined =>
-    typeof code === 'string' && CODE_PATTERN.test(code) && code.startsWith(`${todayStamp()}-`) ? code : undefined;
-
 const PENDING = '待編號';
-const codeOf = (s: Snake) => s.code ?? PENDING;
+/** 只有內容跟拿號時一樣，才用這個編號 */
+const validCode = (s: Snake, name: string) => (s.code && s.codeSig === sigOf(s, name) ? s.code : undefined);
 
 /* ---------- 暫存在這台裝置，重新整理不會不見 ---------- */
 
@@ -143,7 +157,8 @@ function loadSnakes(): Snake[] {
                 const plan: PlanId = s.plan === 'rgi' || s.plan === 'phenome' ? s.plan : s.plan === 'multi' ? bestFull(genes) : 'single';
                 return {
                 id: s.id,
-                code: freshCode(s.code),
+                code: typeof s.code === 'string' && CODE_PATTERN.test(s.code) ? s.code : undefined,
+                codeSig: typeof s.codeSig === 'string' ? s.codeSig : undefined,
                 note: s.note ?? '',
                 known: s.known ?? '',
                 plan,
@@ -371,35 +386,37 @@ const SnakeEditor: React.FC<{
 
 /* ---------- 送件表 ---------- */
 
-const formatDate = () => {
-    const d = new Date();
-    return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+/** 送件表日期：有拿到號就用伺服器的日期（跟編號一致），不然用台北時間的今天 */
+const formatDate = (day?: string) => {
+    if (day) return `20${day.slice(0, 2)}/${day.slice(2, 4)}/${day.slice(4, 6)}`;
+    return new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 };
 
-type Row = { snake: Snake; lines: Line[] };
+type Row = { snake: Snake; lines: Line[]; code?: string };
 
-function buildText(name: string, rows: Row[], total: number, discount: number): string {
-    const out = [`【基因檢測送件】${formatDate()}・${rows.length} 隻`, `客人：${name.trim()}`];
-    rows.forEach(({ snake, lines }) => {
-        lines.forEach(l => out.push(`${codeOf(snake)}｜${routeName(l.route)}｜${l.label}｜${twd(l.total)}`));
+function buildText(name: string, rows: Row[], total: number, discount: number, day?: string): string {
+    const out = [`【基因檢測送件】${formatDate(day)}・${rows.length} 隻`, `客人：${name.trim()}`];
+    rows.forEach(({ snake, lines, code }) => {
+        lines.forEach(l => out.push(`${code ?? PENDING}｜${routeName(l.route)}｜${l.label}｜${twd(l.total)}`));
         const extra = [snake.note.trim() && `備註：${snake.note.trim()}`, snake.known.trim() && `已知：${snake.known.trim()}`].filter(Boolean);
         if (extra.length) out.push(`　${extra.join('｜')}`);
     });
     out.push(`合計 ${twd(total)}${discount > 0 ? `（已含${OPENING_PROMO.name} −${twd(discount)}）` : ''}`);
     if (rows.some(r => r.lines.some(l => l.route === 'auto'))) out.push('Auto＝兩家都能驗，由本舍送較快的');
-    if (rows.some(r => !r.snake.code)) out.push(`${PENDING}＝編號暫時取不到，由本舍收到後補上`);
+    if (rows.some(r => !r.code)) out.push(`${PENDING}＝編號暫時取不到，由本舍收到後補上`);
     return out.join('\n');
 }
 
-const SummarySheet: React.FC<{ name: string; rows: Row[]; total: number; discount: number; onClose: () => void }> = ({
+const SummarySheet: React.FC<{ name: string; rows: Row[]; total: number; discount: number; day?: string; onClose: () => void }> = ({
     name,
+    day,
     rows,
     total,
     discount,
     onClose,
 }) => {
     const [copied, setCopied] = useState(false);
-    const text = buildText(name, rows, total, discount);
+    const text = buildText(name, rows, total, discount, day);
 
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -428,7 +445,7 @@ const SummarySheet: React.FC<{ name: string; rows: Row[]; total: number; discoun
             <div className="relative bg-white w-full md:max-w-lg max-h-[90dvh] rounded-t-2xl md:rounded-2xl flex flex-col">
                 <div className="flex items-center justify-between px-4 py-3 border-b border-concrete-200">
                     <p className="font-bold text-concrete-900">
-                        送件表 <span className="text-xs font-normal text-concrete-400 ml-1">{formatDate()}・{name.trim()}</span>
+                        送件表 <span className="text-xs font-normal text-concrete-400 ml-1">{formatDate(day)}・{name.trim()}</span>
                     </p>
                     <button onClick={onClose} className="p-1 text-concrete-400 hover:text-concrete-900" aria-label="關閉">
                         <X size={20} />
@@ -445,10 +462,10 @@ const SummarySheet: React.FC<{ name: string; rows: Row[]; total: number; discoun
                             </tr>
                         </thead>
                         <tbody>
-                            {rows.map(({ snake, lines }) =>
+                            {rows.map(({ snake, lines, code }) =>
                                 lines.map((l, i) => (
                                     <tr key={`${snake.id}-${i}`} className="border-t border-concrete-200 align-top">
-                                        <td className="py-2 pr-2 font-bold tabular-nums whitespace-nowrap">{i === 0 ? codeOf(snake) : ''}</td>
+                                        <td className="py-2 pr-2 font-bold tabular-nums whitespace-nowrap">{i === 0 ? (code ?? PENDING) : ''}</td>
                                         <td className="py-2 pr-2">
                                             <RouteBadge route={l.route} />
                                         </td>
@@ -491,11 +508,14 @@ const SummarySheet: React.FC<{ name: string; rows: Row[]; total: number; discoun
 const GeneticTestCalculator: React.FC = () => {
     const [snakes, setSnakes] = useState<Snake[]>(loadSnakes);
     const [openId, setOpenId] = useState<string | null>(() => snakes[0]?.id ?? null);
-    const [sheet, setSheet] = useState(false);
+    /** 送件表：伺服器日期＋這次拿到的編號（卡片代號 → 編號）；null＝沒開 */
+    const [sheet, setSheet] = useState<{ day?: string; codes: Map<string, string> } | null>(null);
     const [name, setName] = useState(loadName);
     const [nameError, setNameError] = useState(false);
     const [busy, setBusy] = useState(false);
     const nameRef = useRef<HTMLInputElement>(null);
+    /** 正在取號就不再送第二次（連點兩下） */
+    const inFlight = useRef(false);
 
     useEffect(() => {
         try {
@@ -538,16 +558,26 @@ const GeneticTestCalculator: React.FC = () => {
             nameRef.current?.focus({ preventScroll: true });
             return;
         }
-        // 沒編號的、或編號不是今天發的（頁面開著過了半夜），都重新取號
-        const need = filled.filter(r => !freshCode(r.snake.code)).map(r => r.snake.id);
-        if (need.length > 0) {
-            setBusy(true);
-            const codes = await fetchCodes(need.length);
+        if (inFlight.current) return;
+        inFlight.current = true;
+        setBusy(true);
+        try {
+            // 每次都把所有卡片送去伺服器：內容沒改、同一天 → 拿回原本的號；改過或隔天 → 新號
+            const cards = filled.map(r => r.snake);
+            const fps = await Promise.all(cards.map(c => fingerprint(c, name)));
+            const got = await fetchCodes(fps);
+            const codes = new Map<string, string>();
+            if (got) cards.forEach((c, i) => codes.set(c.id, got.ids[i]));
+            const sigs = new Map(cards.map(c => [c.id, sigOf(c, name)]));
+            // 取不到號時把舊號清掉，避免卡片上留著不是這次的號
+            setSnakes(list =>
+                list.map(s => (sigs.has(s.id) ? { ...s, code: codes.get(s.id), codeSig: codes.has(s.id) ? sigs.get(s.id) : undefined } : s)),
+            );
+            setSheet({ day: got?.day, codes });
+        } finally {
+            inFlight.current = false;
             setBusy(false);
-            const byId = new Map(need.map((id, i) => [id, codes?.[i]]));
-            setSnakes(list => list.map(s => (byId.has(s.id) ? { ...s, code: byId.get(s.id) } : s)));
         }
-        setSheet(true);
     };
 
     return (
@@ -616,7 +646,7 @@ const GeneticTestCalculator: React.FC = () => {
                                 className="w-full flex items-center gap-2 px-3 py-2.5 md:px-4 text-left"
                             >
                                 <span className="flex-1 min-w-0">
-                                    <span className="block font-bold tabular-nums text-concrete-900 text-[15px] leading-tight">{snake.code ?? `第 ${index + 1} 隻`}</span>
+                                    <span className="block font-bold tabular-nums text-concrete-900 text-[15px] leading-tight">{(validCode(snake, name)?.startsWith(`${taipeiToday()}-`) && snake.code) || `第 ${index + 1} 隻`}</span>
                                     <span className="block text-xs text-zinc-600 truncate mt-0.5">
                                         {summary || <span className="text-concrete-400">尚未選擇</span>}
                                         {snake.note.trim() && <span className="text-concrete-400">・{snake.note.trim()}</span>}
@@ -673,7 +703,16 @@ const GeneticTestCalculator: React.FC = () => {
                 </div>
             </div>
 
-            {sheet && <SummarySheet name={name} rows={filled} total={total} discount={discount} onClose={() => setSheet(false)} />}
+            {sheet && (
+                <SummarySheet
+                    name={name}
+                    rows={filled.map(r => ({ ...r, code: sheet.codes.get(r.snake.id) }))}
+                    total={total}
+                    discount={discount}
+                    day={sheet.day}
+                    onClose={() => setSheet(null)}
+                />
+            )}
         </div>
     );
 };
