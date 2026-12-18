@@ -12,7 +12,20 @@ const woff2Only = (): Plugin => ({
   },
 })
 
+// 每次部署一個版本號：網頁裡寫一份、另外輸出 /version.json。
+// 客人分頁開著沒重新整理時，切回來會比對兩邊，網站更新過就自動重新整理（見 versionCheck.ts）
+const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}
+const BUILD_ID = env.VERCEL_GIT_COMMIT_SHA || String(Date.now())
+const versionFile = (): Plugin => ({
+  name: 'version-file',
+  apply: 'build',
+  generateBundle() {
+    this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build: BUILD_ID }) })
+  },
+})
+
 // https://vitejs.dev/config/
 export default defineConfig({
-  plugins: [woff2Only(), react()],
+  plugins: [woff2Only(), react(), versionFile()],
+  define: { __BUILD_ID__: JSON.stringify(BUILD_ID) },
 })
